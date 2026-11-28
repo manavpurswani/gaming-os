@@ -1,0 +1,3 @@
+# Let the user at the seat create virtual input devices, so Couch can turn a
+# phone into a gamepad, keyboard and touchpad. Installed by Couch's install.sh.
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

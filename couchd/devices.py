@@ -1,0 +1,255 @@
+"""Virtual input devices (for the phone controller), HDMI-CEC and power.
+
+Input uses the Linux uinput interface directly through ioctl, so it needs no
+Python packages. The phone becomes an Xbox 360-style pad (which Steam Input
+recognises), a keyboard and a mouse. Without /dev/uinput access (macOS,
+missing udev rule) a FakeDevice logs events instead, and /api/state says so.
+"""
+from __future__ import annotations
+
+import fcntl
+import logging
+import os
+import shutil
+import struct
+import subprocess
+import threading
+import time
+
+log = logging.getLogger("couchd.devices")
+
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0x00, 0x01, 0x02, 0x03
+SYN_REPORT = 0
+BUS_USB = 0x03
+
+UI_SET_EVBIT = 0x40045564
+UI_SET_KEYBIT = 0x40045565
+UI_SET_RELBIT = 0x40045566
+UI_SET_ABSBIT = 0x40045567
+UI_DEV_SETUP = 0x405C5503
+UI_ABS_SETUP = 0x401C5504
+UI_DEV_CREATE = 0x5501
+UI_DEV_DESTROY = 0x5502
+
+# Gamepad (Linux xpad layout)
+PAD_BUTTONS = {
+    "a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134,
+    "lb": 0x136, "rb": 0x137, "back": 0x13A, "start": 0x13B, "guide": 0x13C, "ls": 0x13D, "rs": 0x13E,
+}
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11
+PAD_AXES = {"lx": ABS_X, "ly": ABS_Y, "rx": ABS_RX, "ry": ABS_RY, "lt": ABS_Z, "rt": ABS_RZ}
+DPAD = {"up": (ABS_HAT0Y, -1), "down": (ABS_HAT0Y, 1), "left": (ABS_HAT0X, -1), "right": (ABS_HAT0X, 1)}
+
+# Keyboard
+KEYS = {
+    "esc": 1, "backspace": 14, "tab": 15, "enter": 28, "space": 57, "leftshift": 42, "leftctrl": 29, "leftalt": 56, "leftmeta": 125,
+    "up": 103, "left": 105, "right": 106, "down": 108, "home": 102, "end": 107, "pageup": 104, "pagedown": 109, "delete": 111,
+    "volumeup": 115, "volumedown": 114, "mute": 113, "playpause": 164, "nextsong": 163, "previoussong": 165, "f11": 87,
+}
+_ROWS = {"1234567890": 2, "qwertyuiop": 16, "asdfghjkl": 30, "zxcvbnm": 44}
+for row, start in _ROWS.items():
+    for i, ch in enumerate(row):
+        KEYS[ch] = start + i
+CHAR_KEYS: dict[str, tuple[int, bool]] = {c: (KEYS[c], False) for c in "1234567890qwertyuiopasdfghjklzxcvbnm"}
+CHAR_KEYS.update({c.upper(): (KEYS[c], True) for c in "qwertyuiopasdfghjklzxcvbnm"})
+CHAR_KEYS.update({" ": (57, False), "\n": (28, False), "\t": (15, False)})
+for plain, shifted, code in [("-", "_", 12), ("=", "+", 13), ("[", "{", 26), ("]", "}", 27), (";", ":", 39), ("'", '"', 40), ("`", "~", 41), ("\\", "|", 43), (",", "<", 51), (".", ">", 52), ("/", "?", 53)]:
+    CHAR_KEYS[plain] = (code, False)
+    CHAR_KEYS[shifted] = (code, True)
+for d, s in zip("1234567890", "!@#$%^&*()"):
+    CHAR_KEYS[s] = (KEYS[d], True)
+
+# Mouse
+REL_X, REL_Y, REL_WHEEL = 0x00, 0x01, 0x08
+MOUSE_BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
+
+
+def event_bytes(etype: int, code: int, value: int) -> bytes:
+    """struct input_event on 64-bit Linux: timeval (2 longs), u16 type, u16 code, s32 value."""
+    t = time.time()
+    return struct.pack("qqHHi", int(t), int((t % 1) * 1_000_000), etype, code, value)
+
+
+def setup_bytes(name: str, vendor: int, product: int) -> bytes:
+    """struct uinput_setup: input_id (4 x u16), char name[80], u32 ff_effects_max."""
+    return struct.pack("HHHH80sI", BUS_USB, vendor, product, 1, name.encode()[:79], 0)
+
+
+def abs_setup_bytes(code: int, lo: int, hi: int, flat: int = 0) -> bytes:
+    """struct uinput_abs_setup: u16 code, padding, struct input_absinfo (6 x s32)."""
+    return struct.pack("HHiiiiii", code, 0, 0, lo, hi, 16, flat, 0)
+
+
+class UInputDevice:
+    def __init__(self, name: str, vendor: int, product: int, keys=(), rels=(), absinfo: dict[int, tuple[int, int, int]] | None = None):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        self.lock = threading.Lock()
+        if keys:
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+            for k in keys:
+                fcntl.ioctl(self.fd, UI_SET_KEYBIT, k)
+        if rels:
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
+            for r in rels:
+                fcntl.ioctl(self.fd, UI_SET_RELBIT, r)
+        if absinfo:
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
+            for code, (lo, hi, flat) in absinfo.items():
+                fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
+                fcntl.ioctl(self.fd, UI_ABS_SETUP, abs_setup_bytes(code, lo, hi, flat))
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, setup_bytes(name, vendor, product))
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        self.real = True
+
+    def emit(self, events: list[tuple[int, int, int]]):
+        with self.lock:
+            for e in events:
+                os.write(self.fd, event_bytes(*e))
+            os.write(self.fd, event_bytes(EV_SYN, SYN_REPORT, 0))
+
+    def close(self):
+        try:
+            fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+class FakeDevice:
+    real = False
+
+    def __init__(self, name: str, **_):
+        self.name = name
+        self.recent: list[tuple[int, int, int]] = []
+
+    def emit(self, events):
+        self.recent = (self.recent + list(events))[-50:]
+        log.debug("%s %s", self.name, events)
+
+    def close(self):
+        pass
+
+
+def make(name: str, vendor: int, product: int, **kw):
+    try:
+        return UInputDevice(name, vendor, product, **kw)
+    except (OSError, AttributeError) as e:
+        log.warning("uinput unavailable for %s (%s); phone input will be logged only", name, e)
+        return FakeDevice(name)
+
+
+AXIS_MAX = 32767
+TRIGGER_MAX = 255
+
+
+class Input:
+    """The three virtual devices the phone drives."""
+
+    def __init__(self):
+        self.pad = make(
+            "Couch Phone Controller", 0x045E, 0x028E,  # reported as an Xbox 360 pad so games and Steam Input map it
+            keys=list(PAD_BUTTONS.values()),
+            absinfo={ABS_X: (-AXIS_MAX, AXIS_MAX, 128), ABS_Y: (-AXIS_MAX, AXIS_MAX, 128), ABS_RX: (-AXIS_MAX, AXIS_MAX, 128), ABS_RY: (-AXIS_MAX, AXIS_MAX, 128), ABS_Z: (0, TRIGGER_MAX, 0), ABS_RZ: (0, TRIGGER_MAX, 0), ABS_HAT0X: (-1, 1, 0), ABS_HAT0Y: (-1, 1, 0)},
+        )
+        self.keyboard = make("Couch Phone Keyboard", 0x1209, 0xC001, keys=sorted(set(KEYS.values())))
+        self.mouse = make("Couch Phone Touchpad", 0x1209, 0xC002, keys=list(MOUSE_BUTTONS.values()), rels=[REL_X, REL_Y, REL_WHEEL])
+
+    @property
+    def available(self) -> bool:
+        return bool(getattr(self.pad, "real", False))
+
+    def handle(self, msg: dict) -> None:
+        t = msg.get("t")
+        if t == "btn" and msg.get("b") in PAD_BUTTONS:
+            self.pad.emit([(EV_KEY, PAD_BUTTONS[msg["b"]], 1 if msg.get("down") else 0)])
+        elif t == "dpad" and msg.get("d") in DPAD:
+            code, val = DPAD[msg["d"]]
+            self.pad.emit([(EV_ABS, code, val if msg.get("down") else 0)])
+        elif t == "axis" and msg.get("a") in PAD_AXES:
+            v = max(-1.0, min(1.0, float(msg.get("v", 0))))
+            if msg["a"] in ("lt", "rt"):
+                self.pad.emit([(EV_ABS, PAD_AXES[msg["a"]], int(max(0.0, v) * TRIGGER_MAX))])
+            else:
+                self.pad.emit([(EV_ABS, PAD_AXES[msg["a"]], int(v * AXIS_MAX))])
+        elif t == "key" and msg.get("k") in KEYS:
+            code = KEYS[msg["k"]]
+            self.keyboard.emit([(EV_KEY, code, 1)])
+            self.keyboard.emit([(EV_KEY, code, 0)])
+        elif t == "text":
+            self.type_text(str(msg.get("s", ""))[:500])
+        elif t == "move":
+            dx, dy = int(msg.get("dx", 0)), int(msg.get("dy", 0))
+            self.mouse.emit([(EV_REL, REL_X, max(-200, min(200, dx))), (EV_REL, REL_Y, max(-200, min(200, dy)))])
+        elif t == "scroll":
+            self.mouse.emit([(EV_REL, REL_WHEEL, max(-10, min(10, int(msg.get("dy", 0)))))])
+        elif t == "click" and msg.get("b", "left") in MOUSE_BUTTONS:
+            code = MOUSE_BUTTONS[msg.get("b", "left")]
+            self.mouse.emit([(EV_KEY, code, 1)])
+            self.mouse.emit([(EV_KEY, code, 0)])
+
+    def type_text(self, s: str) -> None:
+        shift = KEYS["leftshift"]
+        for ch in s:
+            if ch not in CHAR_KEYS:
+                continue  # non-ASCII characters can't be typed through a US layout
+            code, needs_shift = CHAR_KEYS[ch]
+            seq = [(EV_KEY, shift, 1)] if needs_shift else []
+            seq += [(EV_KEY, code, 1), (EV_KEY, code, 0)]
+            seq += [(EV_KEY, shift, 0)] if needs_shift else []
+            for e in seq:
+                self.keyboard.emit([e])
+
+    def close(self):
+        for d in (self.pad, self.keyboard, self.mouse):
+            d.close()
+
+
+# ---------- HDMI-CEC ----------
+
+def cec_backend() -> str | None:
+    """cec-ctl (v4l-utils, kernel CEC devices such as the Steam Deck dock) or cec-client (libcec, USB adapters)."""
+    if shutil.which("cec-ctl") and any(os.path.exists(f"/dev/cec{i}") for i in range(4)):
+        return "cec-ctl"
+    if shutil.which("cec-client"):
+        return "cec-client"
+    return None
+
+
+def cec_commands(action: str, backend: str) -> list[list[str]]:
+    if backend == "cec-ctl":
+        base = ["cec-ctl", "-d", "/dev/cec0", "--playback", "-S"]
+        return {
+            # Image View On wakes the TV and, on most sets, switches to this input.
+            "on": [[*base, "--to", "0", "--image-view-on"]],
+            "standby": [[*base, "--to", "0", "--standby"]],
+        }.get(action, [])
+    if backend == "cec-client":
+        cmd = {"on": "on 0\nas", "standby": "standby 0"}.get(action)
+        return [["sh", "-c", f"printf '{cmd}\\n' | cec-client -s -d 1"]] if cmd else []
+    return []
+
+
+def cec(action: str) -> dict:
+    backend = cec_backend()
+    if not backend:
+        return {"ok": False, "message": "No HDMI-CEC device found. Most PC graphics cards don't support CEC; a USB-CEC adapter or the Steam Deck dock does."}
+    for argv in cec_commands(action, backend):
+        try:
+            subprocess.run(argv, capture_output=True, timeout=8)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return {"ok": False, "message": str(e)}
+    return {"ok": True, "backend": backend}
+
+
+# ---------- Power ----------
+
+def power(action: str) -> dict:
+    cmds = {"sleep": ["systemctl", "suspend"], "restart": ["systemctl", "reboot"], "shutdown": ["systemctl", "poweroff"]}
+    if action not in cmds:
+        return {"ok": False, "message": "unknown action"}
+    if os.environ.get("COUCH_DEMO") == "1":
+        return {"ok": True, "message": f"demo: would run {' '.join(cmds[action])}"}
+    if action in ("sleep", "shutdown"):
+        cec("standby")
+    subprocess.Popen(cmds[action], start_new_session=True)
+    return {"ok": True}

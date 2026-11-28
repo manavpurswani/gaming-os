@@ -1,0 +1,13 @@
+[Unit]
+Description=Couch: turn the TV off over HDMI-CEC when the PC sleeps
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/env python3 -m couchd cec standby
+TimeoutSec=10
+
+[Install]
+WantedBy=sleep.target

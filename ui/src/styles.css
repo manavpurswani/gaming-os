@@ -1,0 +1,50 @@
+@import 'tailwindcss';
+
+/* Couch is TV-first and always dark: living rooms at night. */
+:root {
+  --ground: #0b0d12;
+  --surface: #151922;
+  --raised: #1d2330;
+  --ink: #f2f4f8;
+  --muted: #9aa3b5;
+  --line: #2a3140;
+  --accent: #ff8a5c;
+  --accent-ink: #1a0b04;
+  --good: #5ed69a;
+  --warn: #ffc65c;
+  color-scheme: dark;
+}
+
+@theme {
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* One focus language for every focusable thing: a bright ring, and tiles lift a little. */
+[data-nav] { outline: none; }
+[data-nav]:focus-visible, [data-nav]:focus { box-shadow: 0 0 0 3px var(--ground), 0 0 0 6px var(--ink); }
+.tile { transition: transform 140ms ease-out, box-shadow 140ms ease-out; }
+.tile:focus { transform: scale(1.06); z-index: 2; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+.touch-none { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tile, .tile:focus { transition: none; transform: none; }
+}

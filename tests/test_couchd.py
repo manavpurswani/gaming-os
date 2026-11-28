@@ -1,0 +1,166 @@
+"""Standard-library tests: python3 -m unittest discover -s tests"""
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ["COUCH_CONFIG_DIR"] = tempfile.mkdtemp()
+
+from couchd import devices, library, server, vdf  # noqa: E402
+
+
+class VdfTests(unittest.TestCase):
+    def test_text(self):
+        d = vdf.loads('// comment\n"libraryfolders"\n{\n "0"\n {\n  "path"  "/home/deck/.local/share/Steam"\n  "apps" { "570" "123" }\n }\n "1" { "path" "/run/media/sd\\\\card" }\n}')
+        self.assertEqual(d["libraryfolders"]["0"]["path"], "/home/deck/.local/share/Steam")
+        self.assertEqual(d["libraryfolders"]["1"]["path"], "/run/media/sd\\card")
+        self.assertEqual(vdf.get_ci(d, "LibraryFolders", "0", "APPS", "570"), "123")
+
+    def test_binary_roundtrip(self):
+        data = {"shortcuts": {"0": {"appid": -123456, "AppName": "Celeste", "Exe": '"/games/celeste"', "IsHidden": 0, "tags": {"0": "Favorite"}}}}
+        self.assertEqual(vdf.binary_loads(vdf.binary_dumps(data)), data)
+
+    def test_shortcut_ids(self):
+        a = vdf.shortcut_appid('"/opt/couch/bin/couch-ui"', "Couch")
+        self.assertEqual(a, vdf.shortcut_appid('"/opt/couch/bin/couch-ui"', "Couch"))
+        self.assertLess(a, 0)  # high bit set, stored signed
+        self.assertEqual(vdf.shortcut_rungameid(a) & 0xFFFFFFFF, 0x02000000)
+
+
+class SteamScanTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        root = self.home / ".local/share/Steam"
+        (root / "steamapps").mkdir(parents=True)
+        lib2 = self.home / "sdcard"
+        (lib2 / "steamapps").mkdir(parents=True)
+        (root / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{root}" }} "1" {{ "path" "{lib2}" }} }}')
+        (root / "steamapps/appmanifest_620.acf").write_text('"AppState" { "appid" "620" "name" "Portal 2" }')
+        (root / "steamapps/appmanifest_1493710.acf").write_text('"AppState" { "appid" "1493710" "name" "Proton Experimental" }')
+        (lib2 / "steamapps/appmanifest_413150.acf").write_text('"AppState" { "appid" "413150" "name" "Stardew Valley" }')
+        cfg = root / "userdata/1234/config"
+        cfg.mkdir(parents=True)
+        (cfg / "localconfig.vdf").write_text('"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "620" { "LastPlayed" "1764000000" } } } } } }')
+        (cfg / "shortcuts.vdf").write_bytes(vdf.binary_dumps({"shortcuts": {"0": {"appid": vdf.shortcut_appid("x", "Emulator"), "AppName": "Emulator", "Exe": "x"}}}))
+        self._home = library.HOME
+        library.HOME = self.home
+
+    def tearDown(self):
+        library.HOME = self._home
+
+    def test_scan(self):
+        games = {g.title: g for g in library.steam_games()}
+        self.assertEqual(set(games), {"Portal 2", "Stardew Valley", "Emulator"})  # Proton filtered out
+        self.assertEqual(games["Portal 2"].last_played, 1764000000)
+        self.assertEqual(games["Portal 2"].launch[-1], "steam://rungameid/620")
+        self.assertTrue(games["Emulator"].launch[-1].startswith("steam://rungameid/"))
+        self.assertNotIn("launch", games["Portal 2"].public())
+
+
+class SearchTests(unittest.TestCase):
+    items = [library.Item("steam:1", "game", "steam", "Baldur's Gate 3"), library.Item("steam:2", "game", "steam", "Hollow Knight"), library.Item("service:netflix", "watch", "service", "Netflix")]
+
+    def test_owned(self):
+        self.assertEqual(library.search_owned("baldurs gate", self.items)[0]["title"], "Baldur's Gate 3")
+        self.assertEqual(library.search_owned("holow knight", self.items)[0]["title"], "Hollow Knight")
+        self.assertEqual(library.search_owned("zelda", self.items), [])
+
+    def test_watch_without_key(self):
+        r = library.where_to_watch("Dune", "", "AR", [])
+        self.assertFalse(r["configured"])
+        self.assertIn("justwatch.com/ar/search?q=Dune", r["fallback"])
+
+    def test_browser_launch_flags(self):
+        cmd = library.browser_launch("https://www.netflix.com", "chromium")
+        self.assertIn("--app=https://www.netflix.com", cmd)
+        self.assertEqual(library.browser_launch("https://x.test", "firefox")[-2:], ["--kiosk", "https://x.test"])
+
+
+class DeviceTests(unittest.TestCase):
+    def test_struct_sizes_match_the_kernel(self):
+        self.assertEqual(len(devices.setup_bytes("x", 1, 2)), 92)
+        self.assertEqual(len(devices.abs_setup_bytes(0, -1, 1)), 28)
+        self.assertEqual(len(devices.event_bytes(1, 2, 3)), 24)
+
+    def test_typing_uses_shift(self):
+        inp = devices.Input.__new__(devices.Input)
+        inp.keyboard = devices.FakeDevice("kb")
+        inp.type_text("Hi!")
+        codes = [(c, v) for _, c, v in inp.keyboard.recent]
+        self.assertEqual(codes[:4], [(42, 1), (35, 1), (35, 0), (42, 0)])  # Shift+H
+        self.assertIn((2, 1), codes)  # '!' is Shift+1
+
+    def test_pad_messages(self):
+        inp = devices.Input.__new__(devices.Input)
+        inp.pad = devices.FakeDevice("pad")
+        inp.handle({"t": "btn", "b": "a", "down": True})
+        inp.handle({"t": "axis", "a": "lx", "v": -1})
+        inp.handle({"t": "axis", "a": "rt", "v": 0.5})
+        self.assertEqual(inp.pad.recent, [(1, 0x130, 1), (3, 0, -32767), (3, 5, 127)])
+
+    def test_cec_commands(self):
+        self.assertIn("--image-view-on", devices.cec_commands("on", "cec-ctl")[0])
+        self.assertIn("standby 0", devices.cec_commands("standby", "cec-client")[0][-1])
+        self.assertEqual(devices.cec_commands("dance", "cec-ctl"), [])
+
+
+class WebSocketTests(unittest.TestCase):
+    def test_accept_key(self):  # example from RFC 6455
+        self.assertEqual(server.ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    def test_masked_frame(self):
+        payload, mask = b'{"t":"btn"}', b"\x01\x02\x03\x04"
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        frame = struct.pack("!BB", 0x81, 0x80 | len(payload)) + mask + masked
+        self.assertEqual(server.ws_read(io.BytesIO(frame)), (1, payload))
+        self.assertEqual(server.ws_encode("hi")[:2], b"\x81\x02")
+
+
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        library.DEMO = True
+        server.APP = server.App()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def req(self, path, body=None):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=5) as resp:
+            return json.loads(resp.read())
+
+    def test_state_and_library(self):
+        st = self.req("/api/state")
+        self.assertTrue(st["demo"])
+        self.assertEqual(len(st["pin"]), 4)
+        lib = self.req("/api/library")
+        self.assertTrue(any(i["title"] == "Hades" for i in lib["items"]))
+        self.assertIn("Hades", [r["title"] for r in lib["recent"][:3]])  # most recently played demo game
+
+    def test_launch_records_recent(self):
+        self.req("/api/launch", {"id": "steam:620"})
+        self.assertEqual(self.req("/api/library")["recent"][0]["id"], "steam:620")
+
+    def test_pairing(self):
+        pin = self.req("/api/state")["pin"]
+        with self.assertRaises(urllib.error.HTTPError):
+            self.req("/api/pair", {"pin": "0000" if pin != "0000" else "1111"})
+        self.assertIn("token", self.req("/api/pair", {"pin": pin}))
+
+
+if __name__ == "__main__":
+    unittest.main()

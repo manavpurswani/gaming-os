@@ -1,0 +1,13 @@
+[Unit]
+Description=Couch home screen and phone controller server
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/env python3 -m couchd serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

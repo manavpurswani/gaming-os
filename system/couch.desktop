@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Couch
+Comment=Console-style home screen for the TV
+Exec=@DIR@/bin/couch-ui
+Icon=@DIR@/assets/icon.png
+Terminal=false
+Categories=Game;
+X-GNOME-Autostart-enabled=true

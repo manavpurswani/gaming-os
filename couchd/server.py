@@ -1,0 +1,381 @@
+"""HTTP + WebSocket server for the TV home screen and the phone controller.
+
+Trust model: requests from this machine (the TV UI) are trusted. Phones on the
+local network can load the remote page, but must enter the PIN shown on the TV
+before they can send input or call the API.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import mimetypes
+import os
+import secrets
+import socket
+import struct
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import config, devices, library
+
+log = logging.getLogger("couchd")
+WEB = Path(__file__).resolve().parent / "web"
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent; picks the outgoing interface
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+# ---------- WebSocket framing (RFC 6455, text frames only) ----------
+
+def ws_accept_key(key: str) -> str:
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+def ws_encode(text: str) -> bytes:
+    data = text.encode()
+    n = len(data)
+    if n < 126:
+        head = struct.pack("!BB", 0x81, n)
+    elif n < 65536:
+        head = struct.pack("!BBH", 0x81, 126, n)
+    else:
+        head = struct.pack("!BBQ", 0x81, 127, n)
+    return head + data
+
+
+def ws_read(rfile) -> tuple[int, bytes] | None:
+    head = rfile.read(2)
+    if len(head) < 2:
+        return None
+    b1, b2 = head
+    opcode, masked, n = b1 & 0x0F, b2 & 0x80, b2 & 0x7F
+    if n == 126:
+        n = struct.unpack("!H", rfile.read(2))[0]
+    elif n == 127:
+        n = struct.unpack("!Q", rfile.read(8))[0]
+    if n > 1 << 20:
+        return None
+    mask = rfile.read(4) if masked else b"\x00\x00\x00\x00"
+    payload = bytearray(rfile.read(n))
+    for i in range(len(payload)):
+        payload[i] ^= mask[i % 4]
+    return opcode, bytes(payload)
+
+
+# ---------- Application state ----------
+
+class App:
+    def __init__(self):
+        self.cfg = config.load()
+        self.input = devices.Input()
+        self.items: list[library.Item] = []
+        self.tokens: set[str] = set()
+        self.clients: set = set()  # live WebSocket handlers
+        self.lock = threading.Lock()
+        self.rescan()
+        threading.Thread(target=self._rescan_loop, daemon=True).start()
+
+    def rescan(self):
+        items = library.scan(self.cfg)
+        with self.lock:
+            self.items = items
+        self.broadcast({"t": "library"})
+
+    def _rescan_loop(self):
+        while True:
+            time.sleep(300)
+            try:
+                self.rescan()
+            except Exception:  # a broken store file must never take the box down
+                log.exception("rescan failed")
+
+    def item(self, iid: str) -> library.Item | None:
+        return next((i for i in self.items if i.id == iid), None)
+
+    def profile(self, pid: str | None) -> dict:
+        ps = self.cfg["profiles"]
+        return next((p for p in ps if p["id"] == pid), ps[0])
+
+    def broadcast(self, msg: dict):
+        data = ws_encode(json.dumps(msg))
+        for c in list(self.clients):
+            try:
+                c.ws_send_raw(data)
+            except OSError:
+                self.clients.discard(c)
+
+    def phones(self) -> int:
+        return sum(1 for c in self.clients if getattr(c, "is_phone", False))
+
+
+APP: App | None = None
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "couchd/" + config.VERSION
+
+    def log_message(self, fmt, *args):
+        log.debug("%s %s", self.address_string(), fmt % args)
+
+    # ----- helpers -----
+    @property
+    def local(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def trusted(self) -> bool:
+        return self.local or self.headers.get("X-Couch-Token", "") in APP.tokens
+
+    def send_json(self, data, code=200):
+        body = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self) -> dict:
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(min(n, 1 << 20)))
+        except json.JSONDecodeError:
+            return {}
+
+    def send_file(self, path: Path, cache: str = "no-cache"):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ----- routing -----
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        p = url.path
+        if p == "/ws":
+            return self.websocket()
+        if p.startswith("/api/"):
+            if p == "/api/pair":  # phones exchange the PIN for a token
+                return self.send_json({"error": "use POST"}, 405)
+            if not self.trusted():
+                return self.send_json({"error": "Enter the PIN shown on the TV first."}, 401)
+            return self.api_get(p, q)
+        return self.static(p)
+
+    def do_POST(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p == "/api/pair":
+            b = self.body()
+            if str(b.get("pin", "")).strip() == APP.cfg["pin"]:
+                tok = secrets.token_urlsafe(24)
+                APP.tokens.add(tok)
+                return self.send_json({"token": tok})
+            time.sleep(1)  # slow down guessing
+            return self.send_json({"error": "That PIN doesn't match the one on the TV."}, 403)
+        if not self.trusted():
+            return self.send_json({"error": "Enter the PIN shown on the TV first."}, 401)
+        return self.api_post(p, self.body())
+
+    def static(self, p: str):
+        if not WEB.exists():
+            body = b"Couch UI isn't built. Run: cd ui && npm install && npm run build"
+            self.send_response(503)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            return self.wfile.write(body)
+        target = (WEB / p.lstrip("/")).resolve()
+        if WEB.resolve() not in target.parents and target != WEB.resolve():
+            return self.send_error(404)
+        if target.is_file():
+            return self.send_file(target, "public, max-age=31536000, immutable" if "/assets/" in p else "no-cache")
+        return self.send_file(WEB / "index.html")  # SPA routes: /, /remote, /settings…
+
+    # ----- API -----
+    def api_get(self, p: str, q: dict):
+        a = APP
+        if p == "/api/state":
+            data = {
+                "version": config.VERSION,
+                "demo": library.DEMO,
+                "settings": config.public(a.cfg),
+                "input": a.input.available,
+                "cec": devices.cec_backend(),
+                "remote_url": f"http://{lan_ip()}:{a.cfg['port']}/remote",
+                "phones": a.phones(),
+            }
+            if self.local:
+                data["pin"] = a.cfg["pin"]
+            return self.send_json(data)
+        if p == "/api/library":
+            prof = a.profile(q.get("profile"))
+            items = [i.public() for i in a.items]
+            recent_ids = [r["id"] for r in sorted(prof.get("recent", []), key=lambda r: -r["at"])]
+            by_id = {i["id"]: i for i in items}
+            recent = [by_id[r] for r in recent_ids if r in by_id]
+            # Then Steam's own play history, so a new profile's Continue row isn't empty.
+            seen = {i["id"] for i in recent}
+            recent += [i for i in sorted(items, key=lambda i: -i["last_played"]) if i["kind"] == "game" and i["last_played"] and i["id"] not in seen]
+            return self.send_json({"items": items, "recent": recent[:10], "favorites": prof.get("favorites", [])})
+        if p == "/api/search":
+            return self.send_json({"owned": library.search_owned(q.get("q", ""), a.items)})
+        if p == "/api/watch":
+            enabled = a.cfg.get("services", [])
+            return self.send_json(library.where_to_watch(q.get("q", ""), a.cfg.get("tmdb_key", ""), a.cfg.get("region", "US"), enabled))
+        if p == "/api/update":
+            return self.send_json(config.update_status())
+        if p.startswith("/api/art/steam/"):
+            appid = p.rsplit("/", 1)[-1]
+            for root in library.steam_roots():
+                f = library.steam_art(root, appid)
+                if f:
+                    return self.send_file(f, "public, max-age=86400")
+            return self.send_error(404)
+        return self.send_json({"error": "not found"}, 404)
+
+    def api_post(self, p: str, b: dict):
+        a = APP
+        if p == "/api/launch":
+            it = a.item(str(b.get("id", "")))
+            if not it:
+                return self.send_json({"ok": False, "message": "Not found. Try rescanning the library."}, 404)
+            ok = library.launch(it)
+            prof = a.profile(b.get("profile"))
+            prof["recent"] = [r for r in prof.get("recent", []) if r["id"] != it.id][:19]
+            prof["recent"].insert(0, {"id": it.id, "at": int(time.time())})
+            config.save(a.cfg)
+            return self.send_json({"ok": ok, "demo": not ok and library.DEMO})
+        if p == "/api/rescan":
+            a.rescan()
+            return self.send_json({"ok": True, "count": len(a.items)})
+        if p == "/api/settings":
+            allowed = {"region", "tmdb_key", "browser", "services", "cec"}
+            for k, v in b.items():
+                if k in allowed:
+                    a.cfg[k] = v
+            if b.get("new_pin"):
+                a.cfg["pin"] = f"{secrets.randbelow(10000):04d}"
+                a.tokens.clear()
+            config.save(a.cfg)
+            if "services" in b or "browser" in b:
+                a.rescan()
+            return self.send_json({"ok": True, "settings": config.public(a.cfg)})
+        if p == "/api/profiles":
+            ps = a.cfg["profiles"]
+            act = b.get("action")
+            if act == "add":
+                pid = "p" + secrets.token_hex(3)
+                ps.append({"id": pid, "name": str(b.get("name", "Player"))[:24] or "Player", "color": config.PROFILE_COLORS[len(ps) % len(config.PROFILE_COLORS)], "favorites": []})
+            elif act == "rename":
+                a.profile(b.get("id"))["name"] = str(b.get("name", ""))[:24] or "Player"
+            elif act == "delete" and len(ps) > 1:
+                a.cfg["profiles"] = [x for x in ps if x["id"] != b.get("id")]
+            elif act == "favorite":
+                prof = a.profile(b.get("id"))
+                fav = prof.setdefault("favorites", [])
+                item = b.get("item")
+                prof["favorites"] = [f for f in fav if f != item] if item in fav else [item, *fav]
+            config.save(a.cfg)
+            return self.send_json({"ok": True, "profiles": a.cfg["profiles"]})
+        if p == "/api/power":
+            return self.send_json(devices.power(str(b.get("action"))))
+        if p == "/api/cec":
+            return self.send_json(devices.cec(str(b.get("action"))))
+        if p == "/api/update":
+            return self.send_json(config.apply_update())
+        if p == "/api/input":  # same messages as the WebSocket, for simple clients
+            a.input.handle(b)
+            return self.send_json({"ok": True})
+        return self.send_json({"error": "not found"}, 404)
+
+    # ----- WebSocket -----
+    def ws_send_raw(self, data: bytes):
+        with self.ws_lock:
+            self.wfile.write(data)
+            self.wfile.flush()
+
+    def websocket(self):
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key or "websocket" not in self.headers.get("Upgrade", "").lower():
+            return self.send_error(400)
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws_accept_key(key))
+        self.end_headers()
+        self.wfile.flush()
+        self.ws_lock = threading.Lock()
+        self.is_phone = False
+        authed = self.local
+        APP.clients.add(self)
+        try:
+            while True:
+                frame = ws_read(self.rfile)
+                if frame is None:
+                    break
+                op, payload = frame
+                if op == 0x8:
+                    break
+                if op == 0x9:
+                    with self.ws_lock:
+                        self.wfile.write(struct.pack("!BB", 0x8A, len(payload[:125])) + payload[:125])
+                    continue
+                if op != 0x1:
+                    continue
+                try:
+                    msg = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                if msg.get("t") == "hello":
+                    if msg.get("token") in APP.tokens:
+                        authed = True
+                    self.is_phone = msg.get("role") == "phone"
+                    self.ws_send_raw(ws_encode(json.dumps({"t": "welcome", "authed": authed, "input": APP.input.available})))
+                    if self.is_phone and authed:
+                        APP.broadcast({"t": "phones", "n": APP.phones()})
+                    continue
+                if authed:
+                    APP.input.handle(msg)
+        except (OSError, ValueError, struct.error):
+            pass
+        finally:
+            APP.clients.discard(self)
+            if self.is_phone:
+                APP.broadcast({"t": "phones", "n": APP.phones()})
+        self.close_connection = True
+
+
+def serve(port: int | None = None, host: str = "0.0.0.0"):
+    global APP
+    APP = App()
+    port = port or APP.cfg["port"]
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    log.info("Couch %s on http://%s:%s (TV) and http://%s:%s/remote (phones)", config.VERSION, "localhost", port, lan_ip(), port)
+    if not APP.input.available:
+        log.warning("Phone controller is in log-only mode: /dev/uinput isn't writable. Run install.sh to add the udev rule.")
+    try:
+        httpd.serve_forever()
+    finally:
+        APP.input.close()

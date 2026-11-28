@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The `couch` command: couch doctor | couch update | couch cec on | couch pin | couch add-to-steam
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+cd "$DIR" && exec python3 -m couchd "$@"
