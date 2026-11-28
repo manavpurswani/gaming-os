@@ -80,9 +80,14 @@ class SearchTests(unittest.TestCase):
         self.assertIn("justwatch.com/ar/search?q=Dune", r["fallback"])
 
     def test_browser_launch_flags(self):
-        cmd = library.browser_launch("https://www.netflix.com", "chromium")
+        from unittest import mock
+
+        with mock.patch.object(library.shutil, "which", lambda b: f"/usr/bin/{b}"):
+            cmd = library.browser_launch("https://www.netflix.com", "chromium")
+            ff = library.browser_launch("https://x.test", "firefox")
+        self.assertEqual(ff[-2:], ["--kiosk", "https://x.test"])
+        self.assertEqual(library.browser_launch("https://x.test", "rm -rf ~")[0], "xdg-open")
         self.assertIn("--app=https://www.netflix.com", cmd)
-        self.assertEqual(library.browser_launch("https://x.test", "firefox")[-2:], ["--kiosk", "https://x.test"])
 
 
 class DeviceTests(unittest.TestCase):
@@ -106,6 +111,11 @@ class DeviceTests(unittest.TestCase):
         inp.handle({"t": "axis", "a": "lx", "v": -1})
         inp.handle({"t": "axis", "a": "rt", "v": 0.5})
         self.assertEqual(inp.pad.recent, [(1, 0x130, 1), (3, 0, -32767), (3, 5, 127)])
+
+    def test_dpad_has_no_fuzz(self):
+        # fuzz is the 6th int in input_absinfo; a non-zero fuzz on -1..1 axes swallows presses
+        self.assertEqual(struct.unpack("HHiiiiii", devices.abs_setup_bytes(0x10, -1, 1))[5], 0)
+        self.assertEqual(struct.unpack("HHiiiiii", devices.abs_setup_bytes(0x00, -32767, 32767, 128, 16))[5], 16)
 
     def test_cec_commands(self):
         self.assertIn("--image-view-on", devices.cec_commands("on", "cec-ctl")[0])
@@ -146,7 +156,7 @@ class ServerTests(unittest.TestCase):
     def test_state_and_library(self):
         st = self.req("/api/state")
         self.assertTrue(st["demo"])
-        self.assertEqual(len(st["pin"]), 4)
+        self.assertEqual(len(st["pin"]), 6)
         lib = self.req("/api/library")
         self.assertTrue(any(i["title"] == "Hades" for i in lib["items"]))
         self.assertIn("Hades", [r["title"] for r in lib["recent"][:3]])  # most recently played demo game
@@ -158,8 +168,21 @@ class ServerTests(unittest.TestCase):
     def test_pairing(self):
         pin = self.req("/api/state")["pin"]
         with self.assertRaises(urllib.error.HTTPError):
-            self.req("/api/pair", {"pin": "0000" if pin != "0000" else "1111"})
+            self.req("/api/pair", {"pin": "000000" if pin != "000000" else "111111"})
         self.assertIn("token", self.req("/api/pair", {"pin": pin}))
+
+    def test_rejects_foreign_origin_and_free_form_browser(self):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/settings", data=b'{"browser": "rm -rf ~"}', headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(r, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+        self.req("/api/settings", {"browser": "rm -rf ~"})
+        self.assertNotEqual(server.APP.cfg["browser"], "rm -rf ~")
+
+    def test_rejects_rebinding_host(self):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/state", headers={"Host": "attacker.example"})
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(r, timeout=5)
 
 
 if __name__ == "__main__":

@@ -75,9 +75,13 @@ def setup_bytes(name: str, vendor: int, product: int) -> bytes:
     return struct.pack("HHHH80sI", BUS_USB, vendor, product, 1, name.encode()[:79], 0)
 
 
-def abs_setup_bytes(code: int, lo: int, hi: int, flat: int = 0) -> bytes:
-    """struct uinput_abs_setup: u16 code, padding, struct input_absinfo (6 x s32)."""
-    return struct.pack("HHiiiiii", code, 0, 0, lo, hi, 16, flat, 0)
+def abs_setup_bytes(code: int, lo: int, hi: int, flat: int = 0, fuzz: int = 0) -> bytes:
+    """struct uinput_abs_setup: u16 code, padding, struct input_absinfo (6 x s32).
+
+    Fuzz must be 0 on the d-pad and triggers: the kernel drops changes smaller
+    than fuzz/2, which would swallow every -1..1 d-pad press (xpad does the same).
+    """
+    return struct.pack("HHiiiiii", code, 0, 0, lo, hi, fuzz, flat, 0)
 
 
 class UInputDevice:
@@ -96,7 +100,8 @@ class UInputDevice:
             fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
             for code, (lo, hi, flat) in absinfo.items():
                 fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
-                fcntl.ioctl(self.fd, UI_ABS_SETUP, abs_setup_bytes(code, lo, hi, flat))
+                fuzz = 16 if code in (ABS_X, ABS_Y, ABS_RX, ABS_RY) else 0
+                fcntl.ioctl(self.fd, UI_ABS_SETUP, abs_setup_bytes(code, lo, hi, flat, fuzz))
         fcntl.ioctl(self.fd, UI_DEV_SETUP, setup_bytes(name, vendor, product))
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         self.real = True
@@ -206,9 +211,13 @@ class Input:
 
 # ---------- HDMI-CEC ----------
 
+def cec_device() -> str | None:
+    return next((f"/dev/cec{i}" for i in range(4) if os.path.exists(f"/dev/cec{i}")), None)
+
+
 def cec_backend() -> str | None:
     """cec-ctl (v4l-utils, kernel CEC devices such as the Steam Deck dock) or cec-client (libcec, USB adapters)."""
-    if shutil.which("cec-ctl") and any(os.path.exists(f"/dev/cec{i}") for i in range(4)):
+    if shutil.which("cec-ctl") and cec_device():
         return "cec-ctl"
     if shutil.which("cec-client"):
         return "cec-client"
@@ -217,10 +226,11 @@ def cec_backend() -> str | None:
 
 def cec_commands(action: str, backend: str) -> list[list[str]]:
     if backend == "cec-ctl":
-        base = ["cec-ctl", "-d", "/dev/cec0", "--playback", "-S"]
+        dev = cec_device() or "/dev/cec0"
+        base = ["cec-ctl", "-d", dev, "--playback"]
         return {
-            # Image View On wakes the TV and, on most sets, switches to this input.
-            "on": [[*base, "--to", "0", "--image-view-on"]],
+            # Image View On wakes the TV; Active Source (broadcast) makes it switch to this input.
+            "on": [[*base, "--to", "0", "--image-view-on"], [*base, "--to", "15", "--active-source", "phys-addr=$(PHYS)"]],
             "standby": [[*base, "--to", "0", "--standby"]],
         }.get(action, [])
     if backend == "cec-client":
@@ -233,7 +243,12 @@ def cec(action: str) -> dict:
     backend = cec_backend()
     if not backend:
         return {"ok": False, "message": "No HDMI-CEC device found. Most PC graphics cards don't support CEC; a USB-CEC adapter or the Steam Deck dock does."}
+    phys = cec_physical_address() if backend == "cec-ctl" else None
     for argv in cec_commands(action, backend):
+        if any("$(PHYS)" in a for a in argv):
+            if not phys:
+                continue  # without our physical address we can't claim Active Source; Image View On still wakes the TV
+            argv = [a.replace("$(PHYS)", phys) for a in argv]
         try:
             subprocess.run(argv, capture_output=True, timeout=8)
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -241,15 +256,31 @@ def cec(action: str) -> dict:
     return {"ok": True, "backend": backend}
 
 
+def cec_physical_address() -> str | None:
+    """Our CEC physical address (e.g. 1.0.0.0), read from the adapter."""
+    dev = cec_device()
+    if not dev:
+        return None
+    try:
+        out = subprocess.run(["cec-ctl", "-d", dev], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    import re
+
+    m = re.search(r"Physical Address\s*:\s*([0-9a-f]\.[0-9a-f]\.[0-9a-f]\.[0-9a-f])", out, re.I)
+    return m.group(1) if m and m.group(1) != "f.f.f.f" else None
+
+
 # ---------- Power ----------
 
-def power(action: str) -> dict:
+def power(action: str, cec_enabled: bool = True) -> dict:
     cmds = {"sleep": ["systemctl", "suspend"], "restart": ["systemctl", "reboot"], "shutdown": ["systemctl", "poweroff"]}
     if action not in cmds:
         return {"ok": False, "message": "unknown action"}
     if os.environ.get("COUCH_DEMO") == "1":
         return {"ok": True, "message": f"demo: would run {' '.join(cmds[action])}"}
-    if action in ("sleep", "shutdown"):
+    # On sleep the couch-cec-sleep unit already sends standby; only shutdown needs it here.
+    if action == "shutdown" and cec_enabled:
         cec("standby")
     subprocess.Popen(cmds[action], start_new_session=True)
     return {"ok": True}

@@ -40,8 +40,8 @@ def load() -> dict:
     except (FileNotFoundError, json.JSONDecodeError):
         data = {}
     cfg = {**DEFAULTS, **data}
-    if not cfg.get("pin"):
-        cfg["pin"] = f"{secrets.randbelow(10000):04d}"
+    if not cfg.get("pin") or len(str(cfg["pin"])) < 6:
+        cfg["pin"] = f"{secrets.randbelow(1000000):06d}"
         save(cfg)
     return cfg
 
@@ -56,7 +56,7 @@ def save(cfg: dict) -> None:
 
 def public(cfg: dict) -> dict:
     """Settings safe to send to the UI: the TMDB key is reduced to set/unset."""
-    out = {k: v for k, v in cfg.items() if k not in ("tmdb_key", "pin")}
+    out = {k: v for k, v in cfg.items() if k not in ("tmdb_key", "pin", "tokens")}
     out["tmdb_key_set"] = bool(cfg.get("tmdb_key"))
     return out
 

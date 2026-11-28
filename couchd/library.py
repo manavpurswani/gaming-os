@@ -286,10 +286,15 @@ BROWSERS_FLATPAK = ["com.google.Chrome", "org.chromium.Chromium", "com.microsoft
 BROWSERS_BIN = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser", "firefox"]
 
 
+ALLOWED_BROWSERS = ["auto", *BROWSERS_FLATPAK, *BROWSERS_BIN]
+
+
 def browser_command(choice: str = "auto") -> list | None:
-    """argv prefix for a browser that can open a URL full screen."""
-    if choice not in ("", "auto"):
-        return choice.split()
+    """argv prefix for a browser that can open a URL full screen. Only known browsers, never a free-form command."""
+    if choice in BROWSERS_FLATPAK and _flatpak_has(choice):
+        return ["flatpak", "run", choice]
+    if choice in BROWSERS_BIN and shutil.which(choice):
+        return [choice]
     for app in BROWSERS_FLATPAK:
         if _flatpak_has(app):
             return ["flatpak", "run", app]

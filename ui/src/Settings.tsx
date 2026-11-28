@@ -45,7 +45,7 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
             <p className="text-muted">Scan with your phone, or open</p>
             <p className="num mt-1 break-all text-lg">{state.remote_url}</p>
             <p className="mt-4 text-muted">PIN</p>
-            <p className="num text-5xl font-bold tracking-[0.2em]">{state.pin ?? '····'}</p>
+            <p className="num text-5xl font-bold tracking-[0.2em]">{state.pin ?? '······'}</p>
           </div>
         </div>
         <p className={`mt-4 text-sm ${state.input ? 'text-good' : 'text-warn'}`}>

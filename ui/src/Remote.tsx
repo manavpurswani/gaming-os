@@ -62,18 +62,18 @@ function Pin({ onToken }: { onToken: (t: string) => void }) {
   };
   const press = (d: string) => {
     buzz();
-    const next = (pin + d).slice(0, 4);
+    const next = (pin + d).slice(0, 6);
     setPin(next);
     setErr('');
-    if (next.length === 4) submit(next);
+    if (next.length === 6) submit(next);
   };
   return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-6">
       <h1 className="text-3xl font-extrabold">Couch</h1>
       <p className="mt-2 text-center text-muted">Enter the PIN shown on the TV, in Settings.</p>
       <div className="num my-8 flex gap-3 text-4xl font-bold" aria-live="polite">
-        {[0, 1, 2, 3].map((i) => (
-          <span key={i} className="flex h-16 w-14 items-center justify-center rounded-2xl bg-surface">{pin[i] ? '•' : ''}</span>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <span key={i} className="flex h-14 w-11 items-center justify-center rounded-2xl bg-surface">{pin[i] ? '•' : ''}</span>
         ))}
       </div>
       <p className="mb-4 h-5 text-sm text-warn">{err}</p>

@@ -83,11 +83,37 @@ class App:
         self.cfg = config.load()
         self.input = devices.Input()
         self.items: list[library.Item] = []
-        self.tokens: set[str] = set()
+        self.failed_pairs: list[float] = []
         self.clients: set = set()  # live WebSocket handlers
         self.lock = threading.Lock()
         self.rescan()
         threading.Thread(target=self._rescan_loop, daemon=True).start()
+
+    # ----- phone pairing: tokens survive restarts and updates; guesses are rate-limited -----
+    def new_token(self) -> str:
+        tok = secrets.token_urlsafe(24)
+        digest = hashlib.sha256(tok.encode()).hexdigest()
+        self.cfg["tokens"] = (self.cfg.get("tokens", []) + [digest])[-20:]
+        config.save(self.cfg)
+        return tok
+
+    def token_valid(self, tok: str) -> bool:
+        if not tok:
+            return False
+        digest = hashlib.sha256(tok.encode()).hexdigest()
+        return any(secrets.compare_digest(digest, d) for d in self.cfg.get("tokens", []))
+
+    def pair_failed(self):
+        now = time.time()
+        self.failed_pairs = [t for t in self.failed_pairs if now - t < 300] + [now]
+
+    def pair_lockout(self) -> int:
+        """After 5 wrong PINs in 5 minutes (from anyone), pairing pauses for a minute."""
+        now = time.time()
+        recent = [t for t in self.failed_pairs if now - t < 300]
+        if len(recent) >= 5 and now - recent[-1] < 60:
+            return int(60 - (now - recent[-1])) + 1
+        return 0
 
     def rescan(self):
         items = library.scan(self.cfg)
@@ -136,8 +162,22 @@ class Handler(BaseHTTPRequestHandler):
     def local(self) -> bool:
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
+    def host_ok(self) -> bool:
+        """Blocks DNS rebinding: the Host header must be this box, by name or address."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return host in {"localhost", "127.0.0.1", "::1", lan_ip(), socket.gethostname().lower(), f"{socket.gethostname().lower()}.local"}
+
+    def origin_ok(self) -> bool:
+        """Blocks other web pages (e.g. a site open in the streaming browser) from driving the box."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True  # same-origin GETs and non-browser clients
+        return urllib.parse.urlparse(origin).netloc == self.headers.get("Host", "")
+
     def trusted(self) -> bool:
-        return self.local or self.headers.get("X-Couch-Token", "") in APP.tokens
+        if not (self.host_ok() and self.origin_ok()):
+            return False
+        return self.local or APP.token_valid(self.headers.get("X-Couch-Token", ""))
 
     def send_json(self, data, code=200):
         body = json.dumps(data).encode()
@@ -171,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ----- routing -----
     def do_GET(self):
+        if not self.host_ok():
+            return self.send_error(403)
         url = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = url.path
@@ -185,14 +227,19 @@ class Handler(BaseHTTPRequestHandler):
         return self.static(p)
 
     def do_POST(self):
+        if not (self.host_ok() and self.origin_ok()):
+            return self.send_json({"error": "forbidden"}, 403)
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+            return self.send_json({"error": "JSON only"}, 415)  # no simple cross-site form posts
         p = urllib.parse.urlparse(self.path).path
         if p == "/api/pair":
             b = self.body()
-            if str(b.get("pin", "")).strip() == APP.cfg["pin"]:
-                tok = secrets.token_urlsafe(24)
-                APP.tokens.add(tok)
-                return self.send_json({"token": tok})
-            time.sleep(1)  # slow down guessing
+            wait = APP.pair_lockout()
+            if wait:
+                return self.send_json({"error": f"Too many tries. Wait {wait} seconds."}, 429)
+            if secrets.compare_digest(str(b.get("pin", "")).strip(), APP.cfg["pin"]):
+                return self.send_json({"token": APP.new_token()})
+            APP.pair_failed()
             return self.send_json({"error": "That PIN doesn't match the one on the TV."}, 403)
         if not self.trusted():
             return self.send_json({"error": "Enter the PIN shown on the TV first."}, 401)
@@ -270,13 +317,16 @@ class Handler(BaseHTTPRequestHandler):
             a.rescan()
             return self.send_json({"ok": True, "count": len(a.items)})
         if p == "/api/settings":
-            allowed = {"region", "tmdb_key", "browser", "services", "cec"}
+            allowed = {"region", "tmdb_key", "services", "cec"}
             for k, v in b.items():
                 if k in allowed:
                     a.cfg[k] = v
+            # The browser runs as a command, so only known browsers are accepted.
+            if "browser" in b and b["browser"] in library.ALLOWED_BROWSERS:
+                a.cfg["browser"] = b["browser"]
             if b.get("new_pin"):
-                a.cfg["pin"] = f"{secrets.randbelow(10000):04d}"
-                a.tokens.clear()
+                a.cfg["pin"] = f"{secrets.randbelow(1000000):06d}"
+                a.cfg["tokens"] = []
             config.save(a.cfg)
             if "services" in b or "browser" in b:
                 a.rescan()
@@ -299,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
             config.save(a.cfg)
             return self.send_json({"ok": True, "profiles": a.cfg["profiles"]})
         if p == "/api/power":
-            return self.send_json(devices.power(str(b.get("action"))))
+            return self.send_json(devices.power(str(b.get("action")), bool(a.cfg.get("cec", True))))
         if p == "/api/cec":
             return self.send_json(devices.cec(str(b.get("action"))))
         if p == "/api/update":
@@ -316,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def websocket(self):
+        if not (self.host_ok() and self.origin_ok()):
+            return self.send_error(403)
         key = self.headers.get("Sec-WebSocket-Key")
         if not key or "websocket" not in self.headers.get("Upgrade", "").lower():
             return self.send_error(400)
@@ -348,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
                 except json.JSONDecodeError:
                     continue
                 if msg.get("t") == "hello":
-                    if msg.get("token") in APP.tokens:
+                    if APP.token_valid(str(msg.get("token", ""))):
                         authed = True
                     self.is_phone = msg.get("role") == "phone"
                     self.ws_send_raw(ws_encode(json.dumps({"t": "welcome", "authed": authed, "input": APP.input.available})))

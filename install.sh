@@ -64,7 +64,8 @@ if [ "$AUTOSTART" = 1 ]; then
 fi
 
 if [ "$NO_SUDO" = 0 ]; then
-  if sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; then
+  # stdin is the pipe under `curl | bash`, so ask for the password on the terminal itself.
+  if sudo -n true 2>/dev/null || { [ -r /dev/tty ] && sudo -v </dev/tty; }; then
     say "Allowing the phone controller to create virtual gamepads (uinput)"
     sudo install -m 0644 "$DIR/system/60-couch-uinput.rules" /etc/udev/rules.d/60-couch-uinput.rules
     echo uinput | sudo tee /etc/modules-load.d/couch-uinput.conf >/dev/null

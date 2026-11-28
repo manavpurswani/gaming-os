@@ -1,6 +1,5 @@
 [Unit]
 Description=Couch home screen and phone controller server
-After=network-online.target
 
 [Service]
 Type=simple
