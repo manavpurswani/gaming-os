@@ -57,7 +57,7 @@ function Tile({ item, size = 'md', onOpen, fav }: { item: Item; size?: 'md' | 'l
       {item.art && !broken ? (
         <img src={item.art} alt="" loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover" />
       ) : (
-        <span className={`absolute inset-0 flex items-end p-4 font-bold leading-tight ${portrait ? 'text-xl' : 'text-2xl'}`}>{item.title}</span>
+        <span className={`absolute inset-0 flex items-end bg-[linear-gradient(140deg,rgb(255_255_255/0.2),transparent_55%,rgb(0_0_0/0.25))] p-4 font-bold leading-tight ${portrait ? 'text-xl' : 'text-2xl'}`}>{item.title}</span>
       )}
       {fav && (
         <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-warn" aria-hidden="true">
@@ -80,6 +80,54 @@ function Row({ title, items, onOpen, size, favs }: { title: string; items: Item[
         {items.map((i) => <Tile key={i.id} item={i} size={size} onOpen={onOpen} fav={favs.includes(i.id)} />)}
       </div>
     </section>
+  );
+}
+
+/* ---------- The focused item fills the room ---------- */
+
+const SOURCE: Record<string, string> = { steam: 'Steam', shortcut: 'Non-Steam', heroic: 'Epic & GOG', lutris: 'Lutris', service: 'Streaming', flatpak: 'App', demo: 'Demo' };
+
+function ago(epoch: number): string {
+  if (!epoch) return '';
+  const days = Math.floor((Date.now() / 1000 - epoch) / 86400);
+  if (days < 1) return 'Played today';
+  if (days === 1) return 'Played yesterday';
+  if (days < 30) return `Played ${days} days ago`;
+  return `Played ${new Date(epoch * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
+/** Like a console: whatever has focus lights the room behind everything, its art blurred and dim. */
+function Ambient({ item }: { item: Item | null }) {
+  return (
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+      <AnimatePresence>
+        {item && (
+          <motion.div key={item.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25, ease: 'easeOut' }} className="absolute inset-0">
+            {item.art ? (
+              <img src={item.art} alt="" className="h-full w-full scale-125 object-cover opacity-55 blur-[70px] saturate-150" />
+            ) : (
+              <div className="h-full w-full opacity-40" style={{ background: `radial-gradient(60% 70% at 30% 20%, ${item.color || '#2a3140'}, transparent 70%)` }} />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* Keeps text readable over any art */}
+      <div className="absolute inset-0 bg-gradient-to-b from-ground/40 via-ground/70 to-ground" />
+    </div>
+  );
+}
+
+/** The focused item's name and details, in a slot of fixed height so rows never jump. */
+function Marquee({ item }: { item: Item | null }) {
+  return (
+    <div className="h-20 shrink-0 px-14" aria-live="polite">
+      {item && (
+        <motion.div key={item.id} initial={{ y: 6 }} animate={{ y: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }}>
+          <p className="truncate text-4xl font-extrabold tracking-tight">{item.title}</p>
+          <p className="mt-1 text-lg text-muted">{[SOURCE[item.source] ?? item.source, ago(item.last_played), item.note.toLowerCase() === item.source ? '' : item.note].filter(Boolean).join('  ·  ')}</p>
+        </motion.div>
+      )}
+    </div>
   );
 }
 
@@ -285,6 +333,16 @@ export function TV() {
   const me = profiles.find((p) => p.id === profile) ?? profiles[0];
   const favs = lib?.favorites ?? [];
   const items = lib?.items ?? [];
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      const id = (e.target as HTMLElement | null)?.closest?.('[data-item]')?.getAttribute('data-item');
+      if (id) setFocusedId(id);
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
+  }, []);
+  const focused = useMemo(() => items.find((i) => i.id === focusedId) ?? null, [items, focusedId]);
 
   const open = async (i: Item) => {
     const r = await api<{ ok: boolean; demo?: boolean; message?: string }>('/api/launch', { id: i.id, profile: me?.id });
@@ -340,8 +398,9 @@ export function TV() {
   const tabs: [View, string][] = [['home', 'Home'], ['games', 'Games'], ['watch', 'Watch & listen'], ['search', 'Search'], ['settings', 'Settings']];
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex h-24 shrink-0 items-center gap-8 px-14">
+    <div className="relative flex h-full flex-col overflow-hidden">
+      <Ambient item={view === 'settings' || view === 'search' ? null : focused} />
+      <header className="relative flex h-24 shrink-0 items-center gap-8 px-14">
         <span className="text-2xl font-extrabold tracking-tight">Couch</span>
         <nav className="flex gap-2" aria-label="Sections">
           {tabs.map(([v, label]) => (
@@ -378,7 +437,8 @@ export function TV() {
         </button>
       </header>
 
-      <main className="no-scrollbar min-h-0 flex-1 overflow-y-auto pb-24">
+      {(view === 'home' || view === 'games' || view === 'watch') && <div className="relative"><Marquee item={focused} /></div>}
+      <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-24">
         {!lib && (
           <div className="px-14">
             <div className="mb-3 h-6 w-40 animate-pulse rounded bg-surface" />
@@ -422,7 +482,7 @@ export function TV() {
         {view === 'settings' && state && <Settings state={state} reload={load} say={say} />}
       </main>
 
-      <footer className="pointer-events-none fixed inset-x-0 bottom-0 flex h-14 items-center gap-6 bg-gradient-to-t from-ground to-transparent px-14 text-sm text-muted">
+      <footer className="pointer-events-none fixed inset-x-0 bottom-0 flex h-14 items-center gap-6 border-t border-line/60 bg-ground/92 px-14 text-sm text-muted backdrop-blur">
         <span><b className="text-ink">A</b> Open</span>
         <span><b className="text-ink">B</b> Back</span>
         <span><b className="text-ink">X</b> Favourite</span>
