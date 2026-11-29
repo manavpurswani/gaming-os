@@ -77,6 +77,23 @@ if [ "$NO_SUDO" = 0 ]; then
     done
     sudo systemctl daemon-reload
     sudo systemctl enable couch-cec-sleep.service couch-cec-wake.service >/dev/null 2>&1 || true
+    if [ "$OS" = steamos ]; then
+      # SteamOS 3.6+ throws away /etc changes on every update unless they're on its keep-list.
+      say "Keeping these system files across SteamOS updates"
+      sudo mkdir -p /etc/atomic-update.conf.d
+      sudo tee /etc/atomic-update.conf.d/couch.conf >/dev/null <<'KEEP'
+/etc/udev/rules.d/60-couch-uinput.rules
+/etc/modules-load.d/couch-uinput.conf
+/etc/systemd/system/couch-cec-sleep.service
+/etc/systemd/system/couch-cec-wake.service
+/etc/systemd/system/sleep.target.wants/couch-cec-sleep.service
+/etc/systemd/system/suspend.target.wants/couch-cec-wake.service
+/etc/systemd/system/hibernate.target.wants/couch-cec-wake.service
+/etc/systemd/system/hybrid-sleep.target.wants/couch-cec-wake.service
+/etc/systemd/system/suspend-then-hibernate.target.wants/couch-cec-wake.service
+/etc/atomic-update.conf.d/couch.conf
+KEEP
+    fi
     systemctl --user restart couchd.service
   else
     warn "Skipped the sudo steps. On SteamOS, set a password first with: passwd"

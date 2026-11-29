@@ -61,7 +61,8 @@ Couch 0.1 was written and tested on a development machine in demo mode. Everythi
 | Home screen, search, settings, profiles, phone pairing | Tested in a browser against the demo server |
 | Phone gamepad / keyboard / touchpad via uinput | Kernel structs and event encoding unit-tested; **needs testing on SteamOS/Bazzite** |
 | HDMI-CEC | Commands unit-tested; **needs a CEC-capable box to confirm** (most desktop GPUs have no CEC) |
-| Launching from inside Gaming Mode | `steam://rungameid/` links; **needs confirming in Gaming Mode** |
+| Launching from inside Gaming Mode | Gamescope only shows windows that belong to a Steam app, so `couch-ui` starts a small launcher agent inside the "Couch" shortcut's process and couchd launches through it (`couchd/agent.py`). Unit-tested and checked end to end on a desktop; **needs confirming in Gaming Mode** |
+| SteamOS updates | SteamOS 3.6+ resets `/etc` on update; the installer adds Couch's system files to `/etc/atomic-update.conf.d/couch.conf` so they're kept |
 | Streaming quality | Limited by each service on Linux browsers (often 720p or 1080p), not something Couch can change |
 
 Please open an issue with `couch doctor` output if anything misbehaves.

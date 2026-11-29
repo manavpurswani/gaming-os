@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import vdf
+from . import agent
 
 HOME = Path.home()
 DEMO = os.environ.get("COUCH_DEMO") == "1"
@@ -368,6 +369,9 @@ def scan(cfg: dict) -> list[Item]:
 def launch(item: Item) -> bool:
     if not item.launch:
         return False
+    # In Gaming Mode the agent inside Couch's Steam process starts it, so the TV shows it.
+    if agent.send(list(item.launch)):
+        return True
     subprocess.Popen(item.launch, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return True
 

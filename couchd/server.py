@@ -379,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         self.ws_lock = threading.Lock()
         self.is_phone = False
+        self.held: dict = {}
         authed = self.local
         APP.clients.add(self)
         try:
@@ -408,10 +409,12 @@ class Handler(BaseHTTPRequestHandler):
                         APP.broadcast({"t": "phones", "n": APP.phones()})
                     continue
                 if authed:
-                    APP.input.handle(msg)
+                    APP.input.handle(msg, self.held)
         except (OSError, ValueError, struct.error):
             pass
         finally:
+            # A phone that drops mid-press must not leave a button or stick held down.
+            APP.input.release(self.held)
             APP.clients.discard(self)
             if self.is_phone:
                 APP.broadcast({"t": "phones", "n": APP.phones()})

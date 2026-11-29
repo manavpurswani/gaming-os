@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["COUCH_CONFIG_DIR"] = tempfile.mkdtemp()
 
-from couchd import devices, library, server, vdf  # noqa: E402
+from couchd import agent, devices, library, server, vdf  # noqa: E402
 
 
 class VdfTests(unittest.TestCase):
@@ -121,6 +121,41 @@ class DeviceTests(unittest.TestCase):
         self.assertIn("--image-view-on", devices.cec_commands("on", "cec-ctl")[0])
         self.assertIn("standby 0", devices.cec_commands("standby", "cec-client")[0][-1])
         self.assertEqual(devices.cec_commands("dance", "cec-ctl"), [])
+
+
+class HeldInputTests(unittest.TestCase):
+    def test_release_lets_go_of_everything_a_phone_held(self):
+        inp = devices.Input.__new__(devices.Input)
+        sent = []
+        inp.pad = type("Pad", (), {"emit": lambda self, evs: sent.extend(evs)})()
+        held = {}
+        inp.handle({"t": "btn", "b": "a", "down": True}, held)
+        inp.handle({"t": "axis", "a": "lx", "v": 0.8}, held)
+        inp.handle({"t": "btn", "b": "b", "down": True}, held)
+        inp.handle({"t": "btn", "b": "b", "down": False}, held)
+        self.assertEqual(len(held), 2)
+        sent.clear()
+        inp.release(held)
+        self.assertEqual(held, {})
+        self.assertTrue(sent and all(value == 0 for (_, _, value) in sent))
+        self.assertEqual(len(sent), 2)
+
+
+class AgentTests(unittest.TestCase):
+    def test_launch_goes_through_the_agent_and_rejects_bad_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("XDG_RUNTIME_DIR")
+            os.environ["XDG_RUNTIME_DIR"] = tmp
+            try:
+                self.assertFalse(agent.send(["true"]))  # no agent running: couchd launches itself
+                self.assertIsNone(agent.valid_argv("rm -rf /"))
+                self.assertIsNone(agent.valid_argv([]))
+                self.assertEqual(agent.valid_argv(["flatpak", "run", "x"]), ["flatpak", "run", "x"])
+            finally:
+                if old is None:
+                    os.environ.pop("XDG_RUNTIME_DIR", None)
+                else:
+                    os.environ["XDG_RUNTIME_DIR"] = old
 
 
 class WebSocketTests(unittest.TestCase):

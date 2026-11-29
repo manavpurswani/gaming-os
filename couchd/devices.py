@@ -163,19 +163,22 @@ class Input:
     def available(self) -> bool:
         return bool(getattr(self.pad, "real", False))
 
-    def handle(self, msg: dict) -> None:
+    def handle(self, msg: dict, held: dict | None = None) -> None:
+        """Applies one phone message. `held` tracks what that phone is holding, for release()."""
+        held = {} if held is None else held
         t = msg.get("t")
         if t == "btn" and msg.get("b") in PAD_BUTTONS:
-            self.pad.emit([(EV_KEY, PAD_BUTTONS[msg["b"]], 1 if msg.get("down") else 0)])
+            ev = (EV_KEY, PAD_BUTTONS[msg["b"]])
+            self._set(ev, 1 if msg.get("down") else 0, held)
         elif t == "dpad" and msg.get("d") in DPAD:
             code, val = DPAD[msg["d"]]
-            self.pad.emit([(EV_ABS, code, val if msg.get("down") else 0)])
+            self._set((EV_ABS, code), val if msg.get("down") else 0, held)
         elif t == "axis" and msg.get("a") in PAD_AXES:
             v = max(-1.0, min(1.0, float(msg.get("v", 0))))
             if msg["a"] in ("lt", "rt"):
-                self.pad.emit([(EV_ABS, PAD_AXES[msg["a"]], int(max(0.0, v) * TRIGGER_MAX))])
+                self._set((EV_ABS, PAD_AXES[msg["a"]]), int(max(0.0, v) * TRIGGER_MAX), held)
             else:
-                self.pad.emit([(EV_ABS, PAD_AXES[msg["a"]], int(v * AXIS_MAX))])
+                self._set((EV_ABS, PAD_AXES[msg["a"]]), int(v * AXIS_MAX), held)
         elif t == "key" and msg.get("k") in KEYS:
             code = KEYS[msg["k"]]
             self.keyboard.emit([(EV_KEY, code, 1)])
@@ -191,6 +194,19 @@ class Input:
             code = MOUSE_BUTTONS[msg.get("b", "left")]
             self.mouse.emit([(EV_KEY, code, 1)])
             self.mouse.emit([(EV_KEY, code, 0)])
+
+    def _set(self, ev: tuple[int, int], value: int, held: dict) -> None:
+        self.pad.emit([(ev[0], ev[1], value)])
+        if value:
+            held[ev] = value
+        else:
+            held.pop(ev, None)
+
+    def release(self, held: dict) -> None:
+        """Lets go of everything a phone was holding (it disconnected mid-press)."""
+        for (kind, code) in list(held):
+            self.pad.emit([(kind, code, 0)])
+        held.clear()
 
     def type_text(self, s: str) -> None:
         shift = KEYS["leftshift"]

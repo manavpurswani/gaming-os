@@ -10,6 +10,13 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 
+# The launcher agent runs beside the browser, inside the process Steam started
+# for the "Couch" shortcut, so the apps it opens show on the TV in Gaming Mode.
+# This shell becomes the browser (exec below), so the agent stays its child and
+# exits with it.
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PYTHONPATH="$DIR" python3 -m couchd.agent >/dev/null 2>&1 &
+
 PROFILE="$HOME/.local/share/couch/browser-profile"
 FLAGS=(--app="$URL" --kiosk --start-fullscreen --no-first-run --noerrdialogs --disable-translate --autoplay-policy=no-user-gesture-required --user-data-dir="$PROFILE")
 
