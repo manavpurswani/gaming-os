@@ -44,7 +44,9 @@ export function moveFocus(dir: Dir) {
   }
   if (best) {
     best.focus({ preventScroll: true });
-    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // On a TV a jump loses your place; a short glide keeps it. Reduced motion jumps.
+    const glide = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    best.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: glide ? 'smooth' : 'auto' });
   }
 }
 
