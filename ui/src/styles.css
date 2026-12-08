@@ -2,14 +2,14 @@
 
 /* Couch is TV-first and always dark: living rooms at night. */
 :root {
-  --ground: #0b0d12;
-  --surface: #151922;
+  --ground: #0e0f13;
+  --surface: #1a1c22;
   --raised: #1d2330;
-  --ink: #f2f4f8;
+  --ink: #e9ecf1;
   --muted: #9aa3b5;
   --line: #2a3140;
-  --accent: #ff8a5c;
-  --accent-ink: #1a0b04;
+  --accent: #22c3d6;
+  --accent-ink: #04191c;
   --good: #5ed69a;
   --warn: #ffc65c;
   color-scheme: dark;
