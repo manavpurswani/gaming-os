@@ -1,6 +1,6 @@
 # Couch
 
-Turns a living-room PC into a box that behaves like a console.
+Couch is a free, open-source TV home screen that turns a living-room gaming PC running SteamOS, Bazzite or another Linux into a box that behaves like a console. You can drive it with a controller, a TV remote or your phone.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manavpurswani/gaming-os/main/install.sh | bash
