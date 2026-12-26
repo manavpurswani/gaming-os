@@ -402,6 +402,7 @@ export function TV() {
 
         {(view === 'home' || view === 'games' || view === 'watch') && <div className="relative"><Marquee item={focused} lang={lang} /></div>}
         <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-[4.5rem]">
+          <h1 className="sr-only">{t(tabs.find(([v]) => v === view)?.[1] ?? 'home')}</h1>
           {!lib && (
             <div className="px-[3.5rem]" aria-busy="true">
               <div className="mb-[0.6rem] h-[1.3rem] w-[8rem] rounded bg-surface" />
@@ -492,9 +493,8 @@ export function TV() {
 
         <AnimatePresence>{launching && <Launching item={launching} onDone={doneLaunching} />}</AnimatePresence>
       </div>
-      <AnimatePresence>
-        {idle && <Idle onWake={wake} />}
-      </AnimatePresence>
+      {/* No exit fade: waking is a button press, and it should feel instant. */}
+      {idle && <Idle onWake={wake} />}
     </LangContext.Provider>
   );
 }

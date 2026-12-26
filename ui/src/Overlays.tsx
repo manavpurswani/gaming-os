@@ -129,7 +129,7 @@ export function Idle({ onWake }: { onWake: () => void }) {
   const spots = [['20%', '25%'], ['55%', '60%'], ['30%', '65%'], ['60%', '20%'], ['15%', '55%'], ['45%', '35%']];
   const [left, top] = spots[spot];
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }} className="fixed inset-0 z-50 bg-black" data-idle>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3, ease: 'easeOut' }} className="fixed inset-0 z-50 bg-black" data-idle>
       <div className="absolute" style={{ left, top }}>
         <Clock className="block text-[5rem] font-semibold text-ink/55" />
         <p className="mt-[0.4rem] text-[1.2rem] text-muted/70">{t('idleWake')}</p>

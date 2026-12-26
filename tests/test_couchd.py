@@ -165,6 +165,15 @@ class PhonePadTests(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual(inp.claim("c"), 1)  # gone: the slot is free again
 
+    def test_a_new_pin_frees_the_numbers_kept_for_dropped_phones(self):
+        inp = fake_input()
+        inp.claim("a")
+        inp.claim("b")
+        inp.let_go("a", grace=60)
+        inp.forget_waiting()
+        self.assertEqual(inp.claim("c"), 1)  # a's slot is free at once
+        self.assertEqual(inp.owners["b"], 2)  # b is still connected and keeps its number
+
     def test_bad_values_are_ignored(self):
         inp = fake_input()
         inp.handle({"t": "axis", "a": "lx", "v": "nan"})

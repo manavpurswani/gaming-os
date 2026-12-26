@@ -61,7 +61,7 @@ const en = {
   // Remote (phone)
   rTitle: 'Couch', rEnterPin: 'Enter the PIN shown on the TV, in Settings.', rRemote: 'Remote', rGamepad: 'Gamepad', rKeyboard: 'Keyboard', rTouchpad: 'Touchpad',
   rConnected: 'Connected', rPreview: 'Connected, preview only', rConnecting: 'Connecting', rReconnecting: 'Reconnecting', rPlayer: 'Player {n}',
-  rTypeHere: 'Type here, then Send', rSend: 'Send to TV', rTypeNote: 'Letters, numbers and common symbols type on a US layout. Accents and emoji can’t be typed this way yet.',
+  rTypeHere: 'Type here, then Send', rSend: 'Send to TV', rTypeNote: 'In Couch’s own boxes, like Search, anything types, accents too. In games and apps, letters, numbers and common symbols type on a US layout, and accents and emoji don’t.',
   rTextLabel: 'Text to type on the TV', rLeftClick: 'Left click', rRightClick: 'Right click', rMode: 'Mode',
   rTouchLabel: 'Touchpad. Drag to move the pointer, tap to click, two fingers to scroll.',
   rUp: 'Up', rDown: 'Down', rLeft: 'Left', rRight: 'Right', rOk: 'OK', rBack: 'Back', rHome: 'Home', rPlayPause: 'Play or pause', rVolDown: 'Volume down', rVolUp: 'Volume up', rMute: 'Mute',
@@ -114,7 +114,7 @@ const es: Record<Key, string> = {
   idleWake: 'Pulsa cualquier botón',
   rTitle: 'Couch', rEnterPin: 'Introduce el PIN que aparece en el televisor, en Ajustes.', rRemote: 'Control', rGamepad: 'Mando', rKeyboard: 'Teclado', rTouchpad: 'Panel táctil',
   rConnected: 'Conectado', rPreview: 'Conectado, solo prueba', rConnecting: 'Conectando', rReconnecting: 'Reconectando', rPlayer: 'Jugador {n}',
-  rTypeHere: 'Escribe aquí y pulsa Enviar', rSend: 'Enviar al televisor', rTypeNote: 'Letras, números y símbolos comunes se escriben con distribución de EE. UU. Las tildes, la ñ y los emojis aún no se pueden enviar así.',
+  rTypeHere: 'Escribe aquí y pulsa Enviar', rSend: 'Enviar al televisor', rTypeNote: 'En los campos de Couch, como Buscar, se escribe todo, con tildes y ñ. En juegos y apps, las letras, los números y los símbolos comunes se escriben con distribución de EE. UU., y las tildes, la ñ y los emojis no.',
   rTextLabel: 'Texto para escribir en el televisor', rLeftClick: 'Clic izquierdo', rRightClick: 'Clic derecho', rMode: 'Modo',
   rTouchLabel: 'Panel táctil. Arrastra para mover el puntero, toca para hacer clic, dos dedos para desplazarte.',
   rUp: 'Arriba', rDown: 'Abajo', rLeft: 'Izquierda', rRight: 'Derecha', rOk: 'OK', rBack: 'Atrás', rHome: 'Inicio', rPlayPause: 'Reproducir o pausar', rVolDown: 'Bajar volumen', rVolUp: 'Subir volumen', rMute: 'Silenciar',

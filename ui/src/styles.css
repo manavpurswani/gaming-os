@@ -31,6 +31,8 @@
 }
 
 html, body, #root { height: 100%; }
+/* No double-tap zoom on buttons, but pinch zoom still works for anyone who needs it. */
+button, [role='application'] { touch-action: manipulation; }
 
 /* The TV scales with the screen: 1rem is 22px on a 1080p TV, the same share of a 720p or 4K one,
    times the text size chosen in Settings. Android TV's guidance is 24px or more for text at 1080p. */

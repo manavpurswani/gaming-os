@@ -118,6 +118,13 @@ function Hold({ children, down, up, className = '', label }: { children: ReactNo
       }}
       onPointerUp={up}
       onPointerCancel={up}
+      onClick={(e) => {
+        // Keyboards and screen readers send a click with no pointer: press and let go.
+        if (e.detail === 0) {
+          down();
+          setTimeout(up, 80);
+        }
+      }}
       onContextMenu={(e) => e.preventDefault()}
       className={`touch-none select-none rounded-full bg-surface font-bold active:bg-raised ${className}`}
     >

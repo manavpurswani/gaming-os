@@ -196,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
     # ----- helpers -----
     @property
     def local(self) -> bool:
+        if library.DEMO and self.headers.get("X-Couch-Sim-Phone"):
+            return False  # simulated box only: lets tests act as a phone on the network from this computer
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def host_ok(self) -> bool:
@@ -369,6 +371,7 @@ class Handler(BaseHTTPRequestHandler):
             if b.get("new_pin"):
                 a.cfg["pin"] = f"{secrets.randbelow(1000000):06d}"
                 a.cfg["tokens"] = []
+                a.input.forget_waiting()
             config.save(a.cfg)
             if "services" in b or "browser" in b:
                 a.rescan()

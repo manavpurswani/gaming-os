@@ -229,6 +229,19 @@ class Input:
             self._timers[slot] = t
             t.start()
 
+    def forget_waiting(self) -> None:
+        """Drop the pads kept for phones that disconnected (a new PIN means they aren't coming back)."""
+        with self._lock:
+            for slot, t in list(self._timers.items()):
+                t.cancel()
+                del self._timers[slot]
+                for owner, s in list(self.owners.items()):
+                    if s == slot:
+                        del self.owners[owner]
+                dev = self.pads.pop(slot, None)
+                if dev:
+                    dev.close()
+
     def recent(self) -> dict:
         """What the logging devices received (simulated box and tests only)."""
         out = {f"pad{n}": [list(e) for e in getattr(d, "recent", [])] for n, d in sorted(self.pads.items())}
