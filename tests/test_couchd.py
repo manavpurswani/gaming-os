@@ -8,6 +8,8 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -93,7 +95,10 @@ class SearchTests(unittest.TestCase):
             cmd = library.browser_launch("https://www.netflix.com", "chromium")
             ff = library.browser_launch("https://x.test", "firefox")
         self.assertEqual(ff[-2:], ["--kiosk", "https://x.test"])
-        self.assertEqual(library.browser_launch("https://x.test", "rm -rf ~")[0], "xdg-open")
+        # An unknown browser setting is never run; Couch falls back to a known browser or xdg-open.
+        bad = library.browser_launch("https://x.test", "rm -rf ~")
+        self.assertNotIn("rm -rf ~", bad)
+        self.assertIn(bad[0], {"xdg-open", "flatpak", *library.BROWSERS_BIN})
         self.assertIn("--app=https://www.netflix.com", cmd)
 
 
@@ -240,6 +245,44 @@ class SimWorld:
     @classmethod
     def calls(cls):
         return (cls.world / "calls.log").read_text().splitlines()
+
+
+class SteamShortcutTests(unittest.TestCase):
+    def setUp(self):
+        SimWorld.enter()
+        from couchd import __main__ as cli
+
+        self.cli = cli
+        self.p = mock.patch.object(cli, "steam_running", return_value=False)
+        self.p.start()
+        self.file = library.shortcut_files(library.steam_roots()[0])[0]
+
+    def tearDown(self):
+        self.p.stop()
+        SimWorld.leave()
+
+    def names(self):
+        sc = vdf.get_ci(vdf.binary_loads(self.file.read_bytes()), "shortcuts")
+        return sorted(sc), [s["AppName"] for s in sc.values()]
+
+    def test_uninstall_takes_couch_out_of_steam_and_keeps_the_rest(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.cli.remove_from_steam(), 0)
+        keys, names = self.names()
+        self.assertNotIn("Couch", names)
+        self.assertIn("ES-DE", names)
+        self.assertEqual(keys, [str(i) for i in range(len(keys))])
+        with redirect_stdout(io.StringIO()):
+            self.cli.add_to_steam()
+            self.cli.add_to_steam()  # running the installer twice adds it once
+        self.assertEqual(self.names()[1].count("Couch"), 1)
+
+    def test_steam_running_blocks_edits(self):
+        self.p.stop()
+        with mock.patch.object(self.cli, "steam_running", return_value=True), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.cli.add_to_steam(), 1)
+            self.assertEqual(self.cli.remove_from_steam(), 1)
+        self.p.start()
 
 
 class SimScanTests(unittest.TestCase):

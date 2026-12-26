@@ -79,7 +79,7 @@ def _git(*args: str, timeout: int = 30) -> tuple[int, str]:
 def update_status() -> dict:
     """Is there a newer commit on main? Uses git, so it works for installs made by install.sh."""
     if not (INSTALL_DIR / ".git").exists():
-        return {"available": False, "reason": "Not a git install; reinstall with install.sh to get updates."}
+        return {"available": False, "reason": "Installed without git. To update, run the install command again."}
     code, out = _git("fetch", "--quiet", "origin", "main")
     if code != 0:
         return {"available": False, "reason": f"Couldn't reach GitHub: {out[:200]}"}

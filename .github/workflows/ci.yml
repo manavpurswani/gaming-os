@@ -61,4 +61,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install.sh uninstall.sh bin/couch bin/couch-ui
+      - run: shellcheck install.sh uninstall.sh bin/couch bin/couch-ui tests/install/*.sh
+
+  installer:
+    name: install.sh and uninstall.sh in containers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/install/run.sh

@@ -4,6 +4,7 @@
   python3 -m couchd doctor           check what works on this machine
   python3 -m couchd cec on|standby   control the TV over HDMI-CEC
   python3 -m couchd add-to-steam     add Couch to Steam as a non-Steam game (Gaming Mode)
+  python3 -m couchd remove-from-steam  take it out again (uninstall.sh runs this)
   python3 -m couchd update           pull the latest version and restart
   python3 -m couchd pin              show the phone pairing PIN
   python3 -m couchd sim              run against a simulated box (development, no games PC needed)
@@ -19,10 +20,28 @@ from pathlib import Path
 from . import config, devices, library, vdf
 
 
+def steam_running() -> bool:
+    """Steam rewrites shortcuts.vdf when it quits, so edits made while it runs are lost."""
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text().strip() == "steam":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def is_couch(shortcut: dict) -> bool:
+    return vdf.get_ci(shortcut, "AppName") == "Couch" and "couch-ui" in str(vdf.get_ci(shortcut, "Exe") or "")
+
+
 def add_to_steam() -> int:
     roots = library.steam_roots()
     if not roots:
         print("Steam isn't installed for this user.")
+        return 1
+    if steam_running():
+        print("Close Steam first (it would undo the change when it quits), then run: couch add-to-steam")
         return 1
     launcher = config.INSTALL_DIR / "bin" / "couch-ui"
     exe = f'"{launcher}"'
@@ -30,11 +49,12 @@ def add_to_steam() -> int:
     for f in library.shortcut_files(roots[0]) or []:
         data = vdf.binary_loads(f.read_bytes()) if f.stat().st_size else {"shortcuts": {}}
         shortcuts = vdf.get_ci(data, "shortcuts") or {}
-        if any(vdf.get_ci(s, "AppName") == "Couch" for s in shortcuts.values()):
+        if any(is_couch(s) for s in shortcuts.values()):
             print(f"Already in {f}")
             continue
         shutil.copy2(f, f.with_suffix(".vdf.bak"))
-        shortcuts[str(len(shortcuts))] = {
+        nxt = max((int(k) for k in shortcuts if str(k).isdigit()), default=-1) + 1
+        shortcuts[str(nxt)] = {
             "appid": vdf.shortcut_appid(exe, "Couch"),
             "AppName": "Couch",
             "Exe": exe,
@@ -62,6 +82,28 @@ def add_to_steam() -> int:
         return 1
     if added:
         print("Restart Steam to see it in your library.")
+    return 0
+
+
+def remove_from_steam() -> int:
+    roots = library.steam_roots()
+    if not roots:
+        return 0
+    if steam_running():
+        print("Close Steam first, then run: couch remove-from-steam")
+        return 1
+    for f in library.shortcut_files(roots[0]) or []:
+        if not f.stat().st_size:
+            continue
+        data = vdf.binary_loads(f.read_bytes())
+        shortcuts = vdf.get_ci(data, "shortcuts") or {}
+        keep = [s for s in shortcuts.values() if not is_couch(s)]
+        if len(keep) == len(shortcuts):
+            continue
+        shutil.copy2(f, f.with_suffix(".vdf.bak"))
+        data["shortcuts"] = {str(i): s for i, s in enumerate(keep)}
+        f.write_bytes(vdf.binary_dumps(data))
+        print(f"Removed Couch from {f} (backup: {f.with_suffix('.vdf.bak').name})")
     return 0
 
 
@@ -96,6 +138,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("cec")
     c.add_argument("action", choices=["on", "standby"])
     sub.add_parser("add-to-steam")
+    sub.add_parser("remove-from-steam")
     sub.add_parser("update")
     sub.add_parser("pin")
     sub.add_parser("sim", help="run against a simulated box")
@@ -118,6 +161,8 @@ def main(argv=None) -> int:
         return 0 if r["ok"] else 1
     if args.cmd == "add-to-steam":
         return add_to_steam()
+    if args.cmd == "remove-from-steam":
+        return remove_from_steam()
     if args.cmd == "update":
         st = config.update_status()
         if not st.get("available"):
