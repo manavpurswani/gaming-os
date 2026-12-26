@@ -80,7 +80,7 @@ export function Search({ items, onOpen, query, setQuery, kid = false }: { items:
             ) : (
               <p className="text-[1.1rem] text-muted">{busy ? `${t('searching')}…` : t('notOwned', { q })}</p>
             )}
-            <h2 className="mb-[0.5rem] mt-[1.6rem] text-[1.3rem] font-bold">{t('whereToWatch')}</h2>
+            {!kid && <h2 className="mb-[0.5rem] mt-[1.6rem] text-[1.3rem] font-bold">{t('whereToWatch')}</h2>}
             {watch && !watch.configured && <p className="max-w-[36rem] text-[1.1rem] text-muted">{t('addTmdb', { q })}</p>}
             {watch?.error && <p className="text-[1.1rem] text-warn">{watch.error}</p>}
             {watch?.results?.length === 0 && <p className="text-[1.1rem] text-muted">{t('nothingFound', { q })}</p>}

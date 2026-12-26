@@ -33,10 +33,12 @@ NO_SUDO=0
 AUTOSTART=0
 DRY=0
 
-say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[33m!!\033[0m %s\n' "$*"; }
+# Colour only on a terminal, so logs stay readable.
+if [ -t 1 ]; then B=$'\033[1m' Y=$'\033[33m' R=$'\033[31m' N=$'\033[0m'; else B='' Y='' R='' N=''; fi
+say() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+warn() { printf '%s!!%s %s\n' "$Y" "$N" "$*"; }
 die() {
-  printf '\033[31mxx\033[0m %s\n' "$*" >&2
+  printf '%sxx%s %s\n' "$R" "$N" "$*" >&2
   exit 1
 }
 
@@ -226,7 +228,7 @@ main() {
         record system "/etc/systemd/system/$unit"
       done
       run sudo systemctl daemon-reload
-      run sudo systemctl enable couch-cec-sleep.service couch-cec-wake.service >/dev/null 2>&1 || true
+      run sudo systemctl enable --quiet couch-cec-sleep.service couch-cec-wake.service || true
       if [ "$os" = steamos ]; then
         # SteamOS 3.6+ throws away /etc changes on every update unless they're on its keep-list.
         say "Keeping these system files across SteamOS updates"

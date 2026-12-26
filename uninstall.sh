@@ -15,8 +15,10 @@ YES=0
 KEEP=0
 DRY=0
 
-say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[33m!!\033[0m %s\n' "$*"; }
+# Colour only on a terminal, so logs stay readable.
+if [ -t 1 ]; then B=$'\033[1m' Y=$'\033[33m' N=$'\033[0m'; else B='' Y='' N=''; fi
+say() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+warn() { printf '%s!!%s %s\n' "$Y" "$N" "$*"; }
 run() {
   if [ "$DRY" = 1 ]; then printf '   would run: %s\n' "$*"; else "$@"; fi
 }

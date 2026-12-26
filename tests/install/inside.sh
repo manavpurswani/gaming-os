@@ -71,7 +71,10 @@ as_deck /tmp/half.sh >/dev/null 2>&1 || true
 # 3. Dry run changes nothing.
 as_deck /tmp/repo/install.sh --dry-run >/tmp/out 2>&1 || { cat /tmp/out; fail "dry run failed"; }
 [ "$(snapshot)" = "$BEFORE" ] && pass "--dry-run changes nothing" || { diff <(echo "$BEFORE") <(snapshot); fail "dry run changed files"; }
-grep -q "would run: systemctl --user enable --now couchd.service" /tmp/out && pass "--dry-run lists the steps"
+grep -q "would run: systemctl --user enable --now couchd.service" /tmp/out || fail "dry run missing the service step"
+grep -q "would run: sudo systemctl enable --quiet couch-cec-sleep.service" /tmp/out || fail "dry run hid a sudo step"
+grep -q $'\033' /tmp/out && fail "colour codes in a log"
+pass "--dry-run lists every step, sudo ones too, without colour codes in logs"
 
 # 4. Install.
 as_deck /tmp/repo/install.sh >/tmp/out 2>&1 || { cat /tmp/out; fail "install failed"; }
