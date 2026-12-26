@@ -13,27 +13,28 @@ curl -fsSL https://raw.githubusercontent.com/manavpurswani/gaming-os/main/instal
 - **One search** answers "where can I watch X" and "do I own a game called X".
 - **Profiles**, instant **sleep and wake**, and the **TV turning on and off with the box** over HDMI-CEC.
 - **Updates itself** and **installs in a few steps** from this public repo.
-- A **layer over Steam, SteamOS or Bazzite**, not a new OS or kernel. Streaming quality is whatever each service allows in a Linux browser, which is often lower than on a TV's own apps.
+- A **layer over Steam, SteamOS or Bazzite**, not a new OS or kernel. Streaming quality is whatever each service allows in a Linux browser, which is often lower than on a TV's own apps (see Honest status).
 
 ## What's in it
 
 | Piece | What it does |
 |---|---|
 | `couchd/` | A small server in Python 3, standard library only (SteamOS and Bazzite ship Python; nothing to `pip install`). |
-| Library scanners | Steam games and play history, non-Steam shortcuts, Heroic (Epic, GOG), Lutris, Flatpak apps. Read-only. |
-| Home screen | Continue, Favourites, Watch, Games, Music and Apps rows; a games grid filtered by store; per-profile favourites and recents. |
-| Controller navigation | Arrow keys, TV remotes (which send arrow keys) and any gamepad through the browser's Gamepad API. A opens, B goes back, X favourites, Y searches, Start opens Settings. |
-| Phone | `http://<box>:7788/remote`, paired with a 4-digit PIN shown on the TV. Gamepad (two sticks, ABXY, d-pad, bumpers, triggers), remote (d-pad, OK, Back, Home, volume), keyboard (type text into anything) and touchpad. The box sees a virtual Xbox 360-style pad through Linux `uinput`, so Steam Input and games recognise it. |
+| Library scanners | Steam games and play history, non-Steam shortcuts, Heroic (Epic, GOG), Lutris, RetroArch playlists, Flatpak apps, with cover art from each (Steam grid art, Lutris covers, RetroArch thumbnails, app icons). Read-only. |
+| Home screen | Continue, Favourites, Watch, Games, Music and Apps rows; a games grid filtered by store; per-profile favourites and recents; hide anything from Options. Readable from the couch: sizes follow the screen, with a larger-text setting. English and Spanish. Dims to a moving clock when idle, to spare OLED TVs. |
+| Controller navigation | Arrow keys, TV remotes (which send arrow keys) and any gamepad through the browser's Gamepad API. A opens, B goes back, X favourites, Y searches, View opens Options, Start opens Settings, bumpers change section. Button hints on screen match your controller (Xbox, PlayStation, Nintendo or keyboard). |
+| Phone | `http://<box>:7788/remote`, paired with a 6-digit PIN shown on the TV. Gamepad (two sticks, ABXY, d-pad, bumpers, triggers), remote (d-pad, OK, Back, Home, volume), keyboard and touchpad. Up to four phones each get their own virtual Xbox 360-style pad through Linux `uinput` (Player 1 to 4), so Steam Input and games see four controllers. Text typed on the phone goes straight into Couch's own boxes, accents included; in games it types on a US layout. |
 | Search | Fuzzy search across everything installed, plus where-to-watch from TMDB (data by JustWatch) for your country, with a "Watch on Netflix" button when that service is on the box. Needs a free TMDB key. |
-| Streaming tiles | Netflix, YouTube (TV interface), Prime Video, Disney+, Max, Apple TV+, Paramount+, Hulu, Crunchyroll, Twitch, Plex, Spotify, YouTube Music. Each opens full screen in Chrome, Chromium, Edge, Brave or Firefox. |
+| Streaming tiles | Netflix, YouTube (TV interface), Prime Video, Disney+, HBO Max, Apple TV, Paramount+, Hulu, Crunchyroll, Twitch, Plex, Spotify, YouTube Music. Each opens full screen in Chrome, Chromium, Edge, Brave or Firefox. Installed TV apps such as Kodi, Jellyfin, Plex HTPC, Moonlight and VacuumTube show up on their own. |
 | TV control | HDMI-CEC through `cec-ctl` (kernel CEC, e.g. the Steam Deck dock) or `cec-client` (libcec, e.g. Pulse-Eight USB adapters). The TV goes to standby when the box sleeps and wakes with it. |
 | Power | Sleep, restart and shut down from the home screen. |
+| Kid profiles | A profile that shows only the games and apps a parent chose, with a 4-digit parent PIN to leave it. It hides things; it isn't a lock (Steam and the desktop are still there). For real limits use [Steam Families](https://help.steampowered.com/en/faqs/view/054C-3167-DD7F-49D4). |
 | Updates | `couch update` or Settings → Updates: a fast-forward `git pull` and a service restart. |
 | Steam integration | `couch add-to-steam` adds Couch as a non-Steam game, so it opens from Gaming Mode. |
 
 ## Install
 
-On SteamOS, Bazzite or any systemd Linux with Python 3.10+ and git:
+On SteamOS, Bazzite or any systemd Linux with Python 3.10+ (git is used if it's there; otherwise the installer downloads an archive):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manavpurswani/gaming-os/main/install.sh | bash
@@ -43,27 +44,36 @@ Then open **Couch** from your Steam library (Gaming Mode), or run `couch-ui` on 
 
 The installer asks for `sudo` once, for two system changes: a udev rule so your user can create virtual controllers (needed for the phone gamepad), and two small units that send HDMI-CEC standby and wake with the PC. **On SteamOS, set a password first with `passwd`.** Skip both with `--no-sudo`.
 
+See every step first, without changing anything:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/manavpurswani/gaming-os/main/install.sh | bash -s -- --dry-run
+```
+
+Run as your normal user, not with `sudo`. Running the installer again updates Couch and changes nothing else. It records every file and folder it creates in `~/.config/couch/installed.txt`.
+
 Check what works on your machine:
 
 ```bash
 couch doctor
 ```
 
-Remove it with `~/.local/share/couch/uninstall.sh`.
+Remove it with `~/.local/share/couch/uninstall.sh`. It removes exactly what the installer recorded, plus the Couch entry in Steam (close Steam first). Add `--keep-settings` to keep your settings for a reinstall, `--yes` to delete them without asking, or `--dry-run` to see what it would do.
 
 ## Honest status
 
-Couch 0.1 was written and tested on a development machine in demo mode. Everything below runs in its unit tests, but the hardware paths need a real box to confirm.
+There's no real living-room PC in this project's test setup yet. Couch is tested against a simulated box (below) that has fake Steam, Heroic, Lutris, RetroArch and Flatpak libraries, stand-in system tools and logging input devices. Anything that needs real hardware is marked so.
 
-| Area | Status |
+| Area | How it's tested |
 |---|---|
-| Steam / shortcuts / Heroic / Lutris scanning | Unit-tested with fixture files that mirror the real formats |
-| Home screen, search, settings, profiles, phone pairing | Tested in a browser against the demo server |
-| Phone gamepad / keyboard / touchpad via uinput | Kernel structs and event encoding unit-tested; **needs testing on SteamOS/Bazzite** |
-| HDMI-CEC | Commands unit-tested; **needs a CEC-capable box to confirm** (most desktop GPUs have no CEC) |
-| Launching from inside Gaming Mode | Gamescope only shows windows that belong to a Steam app, so `couch-ui` starts a small launcher agent inside the "Couch" shortcut's process and couchd launches through it (`couchd/agent.py`). Unit-tested and checked end to end on a desktop; **needs confirming in Gaming Mode** |
-| SteamOS updates | SteamOS 3.6+ resets `/etc` on update; the installer adds Couch's system files to `/etc/atomic-update.conf.d/couch.conf` so they're kept |
-| Streaming quality | Limited by each service on Linux browsers (often 720p or 1080p), not something Couch can change |
+| Steam / shortcuts / Heroic / Lutris / RetroArch / Flatpak scanning | Unit tests against the simulated box, built from the real file formats (Heroic paths checked against Heroic's source) |
+| Home screen, search, settings, profiles, kid profiles, phone remote | End-to-end in a headless browser at 1920x1080 with the keyboard as a controller, and the phone at 390x844, with automated accessibility checks |
+| install.sh and uninstall.sh | Run in throwaway Arch or Ubuntu (with git) and Fedora (without git) containers in CI: dry run, install, run again, uninstall, and a check that uninstall leaves the file list as it found it |
+| Phone gamepad / keyboard / touchpad via uinput | Kernel structs and event encoding unit-tested; **needs hardware** (a real SteamOS or Bazzite box) |
+| HDMI-CEC | Commands tested against a stand-in `cec-ctl`; **needs hardware** with CEC (most desktop GPUs have none; a Steam Deck dock or a USB-CEC adapter does) |
+| Launching from inside Gaming Mode | Windows started outside Steam may not show or get focus in Gaming Mode, so `couch-ui` starts a small launcher agent inside the "Couch" shortcut's process and couchd launches through it (`couchd/agent.py`). Unit-tested; **needs hardware** to confirm in Gaming Mode |
+| SteamOS updates | SteamOS 3.6+ resets `/etc` on update; the installer adds Couch's system files to `/etc/atomic-update.conf.d/couch.conf` so they're kept. **Needs hardware** to confirm |
+| Streaming quality | Set by each service. Netflix plays up to 1080p in Chrome, Edge or Firefox on Linux but doesn't support it officially. Prime Video plays in standard definition on Linux. Disney+, Paramount+ and Hulu don't list Linux as supported. YouTube's TV interface tops out at 720p in a desktop browser. Couch can't change any of this |
 
 Please open an issue with `couch doctor` output if anything misbehaves.
 
@@ -71,6 +81,8 @@ Please open an issue with `couch doctor` output if anything misbehaves.
 
 ```bash
 python3 -m unittest discover -s tests                 # daemon tests, standard library only
+cd ui && npx playwright test                           # end-to-end tests (starts its own simulated box)
+tests/install/run.sh                                   # installer tests in Docker containers
 python3 -m couchd sim                                  # a simulated box at http://127.0.0.1:7788 (see below)
 cd ui && npm install && npm run dev                    # live UI against the simulated box
 cd ui && npm run build                                 # writes the UI into couchd/web (committed, so boxes need no Node)
@@ -84,11 +96,12 @@ cd ui && npm run build                                 # writes the UI into couc
 
 - Everything runs on the box. No accounts, no telemetry.
 - Phones on your network can only control the box after entering the PIN on the TV. Change the PIN in Settings to unpair every phone.
-- The TMDB key and PIN live in `~/.config/couch/config.json`. Searches for where-to-watch go to api.themoviedb.org; nothing else leaves the box.
+- The parent PIN for kid profiles is kept on the box and never sent to the screen or to phones. Five wrong tries lock it for a minute.
+- The TMDB key and PINs live in `~/.config/couch/config.json`. Searches for where-to-watch go to api.themoviedb.org; nothing else leaves the box.
 
 ## Not affiliated
 
-Couch isn't affiliated with Valve, Steam, Epic, GOG or any streaming service. Their names appear only to label your own apps.
+Couch isn't affiliated with Valve, Steam, Epic, GOG, TMDB, JustWatch or any streaming service. Their names appear only to label your own apps.
 
 ## Licence
 
