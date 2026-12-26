@@ -85,6 +85,7 @@ class App:
         self.items: list[library.Item] = []
         self.failed_pairs: list[float] = []
         self.clients: set = set()  # live WebSocket handlers
+        self.tv_front = False  # is Couch's own screen in front on the TV (so typed text can go to it)?
         self.lock = threading.Lock()
         self.port = self.cfg["port"]  # the port actually served, set by serve()
         self.rescan()
@@ -146,10 +147,44 @@ class App:
                 self.clients.discard(c)
 
     def phones(self) -> int:
-        return sum(1 for c in self.clients if getattr(c, "is_phone", False))
+        return sum(1 for c in self.clients if getattr(c, "is_phone", False) and getattr(c, "authed", False))
+
+    def tvs(self) -> list:
+        return [c for c in list(self.clients) if getattr(c, "is_tv", False)]
+
+    def type_text(self, text: str) -> None:
+        """Phone text goes straight into Couch's screen when it's in front (accents work),
+        otherwise it's typed through the virtual keyboard into whatever app is open."""
+        text = text[:500]
+        tvs = self.tvs()
+        if self.tv_front and tvs:
+            data = ws_encode(json.dumps({"t": "type", "s": text}))
+            for c in tvs:
+                try:
+                    c.ws_send_raw(data)
+                except OSError:
+                    self.clients.discard(c)
+        else:
+            self.input.type_text(text)
 
 
 APP: App | None = None
+
+_str = lambda n: lambda v: isinstance(v, str) and len(v) <= n  # noqa: E731
+_ids = lambda v: isinstance(v, list) and len(v) <= 2000 and all(isinstance(x, str) and len(x) <= 300 for x in v)  # noqa: E731
+
+# Settings the UI may change, each with a check on what it may be set to.
+SETTINGS = {
+    "region": lambda v: isinstance(v, str) and len(v) == 2 and v.isalpha(),
+    "tmdb_key": _str(400),
+    "services": _ids,
+    "cec": lambda v: isinstance(v, bool),
+    "language": lambda v: v in ("auto", "en", "es"),
+    "text_size": lambda v: v in (1, 1.2, 1.4),
+    "button_labels": lambda v: v in ("auto", "xbox", "playstation", "nintendo", "keyboard"),
+    "idle_minutes": lambda v: v in (0, 5, 10, 30),
+    "hidden": _ids,
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -198,13 +233,16 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return {}
 
-    def send_file(self, path: Path, cache: str = "no-cache"):
+    def send_file(self, path: Path, cache: str = "no-cache", sandbox: bool = False):
         try:
             data = path.read_bytes()
         except OSError:
             return self.send_error(404)
         self.send_response(200)
         self.send_header("Content-Type", mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if sandbox:  # an SVG icon opened on its own must not run scripts as this origin
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
         self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -298,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
             it = a.item(q.get("id", ""))
             if not it or not it.art_path:
                 return self.send_error(404)
-            return self.send_file(Path(it.art_path), "public, max-age=86400")
+            return self.send_file(Path(it.art_path), "public, max-age=86400", sandbox=True)
         if p == "/api/sim" and library.DEMO and self.local:
             log_file = Path(os.environ.get("COUCH_SIM_LOG", "/nonexistent"))
             calls = log_file.read_text().splitlines()[-100:] if log_file.exists() else []
@@ -321,9 +359,9 @@ class Handler(BaseHTTPRequestHandler):
             a.rescan()
             return self.send_json({"ok": True, "count": len(a.items)})
         if p == "/api/settings":
-            allowed = {"region", "tmdb_key", "services", "cec"}
             for k, v in b.items():
-                if k in allowed:
+                check = SETTINGS.get(k)
+                if check and check(v):
                     a.cfg[k] = v
             # The browser runs as a command, so only known browsers are accepted.
             if "browser" in b and b["browser"] in library.ALLOWED_BROWSERS:
@@ -334,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
             config.save(a.cfg)
             if "services" in b or "browser" in b:
                 a.rescan()
+            a.broadcast({"t": "settings"})
             return self.send_json({"ok": True, "settings": config.public(a.cfg)})
         if p == "/api/profiles":
             ps = a.cfg["profiles"]
@@ -359,7 +398,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/update":
             return self.send_json(config.apply_update())
         if p == "/api/input":  # same messages as the WebSocket, for simple clients
-            a.input.handle(b)
+            if b.get("t") == "text":
+                a.type_text(str(b.get("s", "")))
+            else:
+                a.input.handle(b)
             return self.send_json({"ok": True})
         return self.send_json({"error": "not found"}, 404)
 
@@ -383,8 +425,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         self.ws_lock = threading.Lock()
         self.is_phone = False
+        self.is_tv = False
         self.held: dict = {}
-        authed = self.local
+        self.slot: int | None = None
+        owner = ""
+        self.authed = self.local
         APP.clients.add(self)
         try:
             while True:
@@ -402,24 +447,48 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 try:
                     msg = json.loads(payload)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     continue
-                if msg.get("t") == "hello":
-                    if APP.token_valid(str(msg.get("token", ""))):
-                        authed = True
+                if not isinstance(msg, dict):
+                    continue
+                t = msg.get("t")
+                if t == "hello":
+                    token = str(msg.get("token", ""))
+                    if APP.token_valid(token):
+                        self.authed = True
+                        owner = hashlib.sha256(token.encode()).hexdigest()
                     self.is_phone = msg.get("role") == "phone"
-                    self.ws_send_raw(ws_encode(json.dumps({"t": "welcome", "authed": authed, "input": APP.input.available})))
-                    if self.is_phone and authed:
-                        APP.broadcast({"t": "phones", "n": APP.phones()})
+                    self.is_tv = msg.get("role") == "tv" and self.local
+                    if self.is_phone and owner and owner in APP.input.owners:
+                        self.slot = APP.input.claim(owner)  # reconnected within the grace period: same controller
+                    self.ws_send_raw(ws_encode(json.dumps({"t": "welcome", "authed": self.authed, "input": APP.input.available, "player": self.slot})))
+                    if self.is_phone and self.authed:
+                        APP.broadcast({"t": "phones", "n": APP.phones(), "joined": True})
                     continue
-                if authed:
-                    APP.input.handle(msg, self.held)
+                if t == "front" and self.is_tv:
+                    APP.tv_front = bool(msg.get("front"))
+                    continue
+                if not self.authed:
+                    continue
+                if t == "text":
+                    APP.type_text(str(msg.get("s", "")))
+                    continue
+                if t in ("btn", "dpad", "axis") and self.slot is None:
+                    self.slot = APP.input.claim(owner or f"conn-{id(self)}")
+                    if self.slot is None:
+                        continue  # four phone controllers already
+                    self.ws_send_raw(ws_encode(json.dumps({"t": "player", "n": self.slot})))
+                APP.input.handle(msg, self.held, self.slot or 1)
         except (OSError, ValueError, struct.error):
             pass
         finally:
             # A phone that drops mid-press must not leave a button or stick held down.
-            APP.input.release(self.held)
+            if self.slot is not None:
+                APP.input.release(self.held, self.slot)
+                APP.input.let_go(owner or f"conn-{id(self)}", 0 if not owner else devices.PAD_GRACE)
             APP.clients.discard(self)
+            if self.is_tv and not APP.tvs():
+                APP.tv_front = False
             if self.is_phone:
                 APP.broadcast({"t": "phones", "n": APP.phones()})
         self.close_connection = True

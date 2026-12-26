@@ -24,6 +24,11 @@ DEFAULTS = {
     "cec": True,
     "pin": "",
     "services": ["netflix", "youtube", "prime", "disney", "max", "spotify", "twitch", "plex"],
+    "language": "auto",  # auto | en | es
+    "text_size": 1,  # 1, 1.2 or 1.4
+    "button_labels": "auto",  # auto | xbox | playstation | nintendo | keyboard
+    "idle_minutes": 10,  # dim the TV after this long without input; 0 = never
+    "hidden": [],  # item ids hidden from every row
     "profiles": [{"id": "p1", "name": "Player 1", "color": PROFILE_COLORS[0], "favorites": []}],
 }
 

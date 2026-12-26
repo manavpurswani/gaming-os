@@ -146,6 +146,12 @@ def build(world: Path, now: int | None = None) -> Path:
     _cover("pixel-knight", ra / "thumbnails/Handheld Homebrew/Named_Boxarts/Pixel Knight.png")
     _cover("space-mole", ra / "thumbnails/Handheld Homebrew/Named_Boxarts/Space Mole_ Deep Dig.png")
 
+    # Flatpak app icons: plain made-up marks, not the apps' real logos.
+    icons = home / ".local/share/flatpak/exports/share/icons/hicolor/scalable/apps"
+    for i, (app, name) in enumerate(FLATPAKS):
+        hue = (i * 57 + 190) % 360
+        _write(icons / f"{app}.svg", f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="hsl({hue} 45% 42%)"/><text x="32" y="43" font-family="sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#fff">{name[0]}</text></svg>')
+
     # Fake system tools and devices.
     _write(world / "flatpaks.tsv", "".join(f"{a}\t{n}\n" for a, n in FLATPAKS))
     bindir = world / "bin"

@@ -15,6 +15,7 @@ import struct
 import subprocess
 import threading
 import time
+import unicodedata
 
 log = logging.getLogger("couchd.devices")
 
@@ -147,42 +148,115 @@ AXIS_MAX = 32767
 TRIGGER_MAX = 255
 
 
+MAX_PADS = 4
+PAD_GRACE = 30.0  # seconds a phone's pad survives a dropped connection, so a Wi-Fi blip doesn't renumber players
+
+
+def fold(s: str) -> str:
+    """Text a US keyboard can type: accents dropped (é -> e, ñ -> n), the rest skipped later."""
+    s = unicodedata.normalize("NFKD", s.replace("ß", "ss"))
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
 class Input:
-    """The three virtual devices the phone drives."""
+    """The phones' virtual devices: one shared keyboard and touchpad, and a gamepad per phone (up to four)."""
 
     def __init__(self):
-        self.pad = make(
-            "Couch Phone Controller", 0x045E, 0x028E,  # reported as an Xbox 360 pad so games and Steam Input map it
-            keys=list(PAD_BUTTONS.values()),
-            absinfo={ABS_X: (-AXIS_MAX, AXIS_MAX, 128), ABS_Y: (-AXIS_MAX, AXIS_MAX, 128), ABS_RX: (-AXIS_MAX, AXIS_MAX, 128), ABS_RY: (-AXIS_MAX, AXIS_MAX, 128), ABS_Z: (0, TRIGGER_MAX, 0), ABS_RZ: (0, TRIGGER_MAX, 0), ABS_HAT0X: (-1, 1, 0), ABS_HAT0Y: (-1, 1, 0)},
-        )
         self.keyboard = make("Couch Phone Keyboard", 0x1209, 0xC001, keys=sorted(set(KEYS.values())))
         self.mouse = make("Couch Phone Touchpad", 0x1209, 0xC002, keys=list(MOUSE_BUTTONS.values()), rels=[REL_X, REL_Y, REL_WHEEL])
+        self.pads: dict[int, object] = {}  # slot (1-4) -> device
+        self.owners: dict[str, int] = {}  # phone (token digest) -> slot
+        self._timers: dict[int, threading.Timer] = {}
+        self._lock = threading.Lock()
 
     @property
     def available(self) -> bool:
-        return bool(getattr(self.pad, "real", False))
+        return bool(getattr(self.keyboard, "real", False))
+
+    @property
+    def pad(self):
+        """The first phone's pad (simple clients and tests)."""
+        return self.pad_for(1)
+
+    @pad.setter
+    def pad(self, device) -> None:
+        self.pads[1] = device
+
+    def pad_for(self, slot: int):
+        with self._lock:
+            if slot not in self.pads:
+                # Reported as an Xbox 360 pad so games and Steam Input map it.
+                self.pads[slot] = make(
+                    f"Couch Phone Controller {slot}", 0x045E, 0x028E,
+                    keys=list(PAD_BUTTONS.values()),
+                    absinfo={ABS_X: (-AXIS_MAX, AXIS_MAX, 128), ABS_Y: (-AXIS_MAX, AXIS_MAX, 128), ABS_RX: (-AXIS_MAX, AXIS_MAX, 128), ABS_RY: (-AXIS_MAX, AXIS_MAX, 128), ABS_Z: (0, TRIGGER_MAX, 0), ABS_RZ: (0, TRIGGER_MAX, 0), ABS_HAT0X: (-1, 1, 0), ABS_HAT0Y: (-1, 1, 0)},
+                )
+            return self.pads[slot]
+
+    def claim(self, owner: str) -> int | None:
+        """The pad slot for a phone: its old one if it just reconnected, else the lowest free one. None when four are taken."""
+        with self._lock:
+            if owner in self.owners:
+                slot = self.owners[owner]
+                t = self._timers.pop(slot, None)
+                if t:
+                    t.cancel()
+                return slot
+            used = set(self.owners.values())
+            slot = next((n for n in range(1, MAX_PADS + 1) if n not in used), None)
+            if slot is not None:
+                self.owners[owner] = slot
+            return slot
+
+    def let_go(self, owner: str, grace: float = PAD_GRACE) -> None:
+        """A phone disconnected: its pad goes away after the grace period unless it comes back."""
+        with self._lock:
+            slot = self.owners.get(owner)
+            if slot is None:
+                return
+
+            def drop():
+                with self._lock:
+                    if self.owners.get(owner) == slot:
+                        del self.owners[owner]
+                        dev = self.pads.pop(slot, None)
+                        self._timers.pop(slot, None)
+                        if dev:
+                            dev.close()
+
+            t = threading.Timer(grace, drop)
+            t.daemon = True
+            self._timers[slot] = t
+            t.start()
 
     def recent(self) -> dict:
         """What the logging devices received (simulated box and tests only)."""
-        return {name: [list(e) for e in getattr(d, "recent", [])] for name, d in (("pad", self.pad), ("keyboard", self.keyboard), ("mouse", self.mouse))}
+        out = {f"pad{n}": [list(e) for e in getattr(d, "recent", [])] for n, d in sorted(self.pads.items())}
+        out["keyboard"] = [list(e) for e in getattr(self.keyboard, "recent", [])]
+        out["mouse"] = [list(e) for e in getattr(self.mouse, "recent", [])]
+        return out
 
-    def handle(self, msg: dict, held: dict | None = None) -> None:
+    def handle(self, msg: dict, held: dict | None = None, slot: int = 1) -> None:
         """Applies one phone message. `held` tracks what that phone is holding, for release()."""
         held = {} if held is None else held
         t = msg.get("t")
         if t == "btn" and msg.get("b") in PAD_BUTTONS:
             ev = (EV_KEY, PAD_BUTTONS[msg["b"]])
-            self._set(ev, 1 if msg.get("down") else 0, held)
+            self._set(slot, ev, 1 if msg.get("down") else 0, held)
         elif t == "dpad" and msg.get("d") in DPAD:
             code, val = DPAD[msg["d"]]
-            self._set((EV_ABS, code), val if msg.get("down") else 0, held)
+            self._set(slot, (EV_ABS, code), val if msg.get("down") else 0, held)
         elif t == "axis" and msg.get("a") in PAD_AXES:
-            v = max(-1.0, min(1.0, float(msg.get("v", 0))))
+            try:
+                v = max(-1.0, min(1.0, float(msg.get("v", 0))))
+            except (TypeError, ValueError):
+                return
+            if v != v:  # NaN
+                return
             if msg["a"] in ("lt", "rt"):
-                self._set((EV_ABS, PAD_AXES[msg["a"]]), int(max(0.0, v) * TRIGGER_MAX), held)
+                self._set(slot, (EV_ABS, PAD_AXES[msg["a"]]), int(max(0.0, v) * TRIGGER_MAX), held)
             else:
-                self._set((EV_ABS, PAD_AXES[msg["a"]]), int(v * AXIS_MAX), held)
+                self._set(slot, (EV_ABS, PAD_AXES[msg["a"]]), int(v * AXIS_MAX), held)
         elif t == "key" and msg.get("k") in KEYS:
             code = KEYS[msg["k"]]
             self.keyboard.emit([(EV_KEY, code, 1)])
@@ -190,33 +264,34 @@ class Input:
         elif t == "text":
             self.type_text(str(msg.get("s", ""))[:500])
         elif t == "move":
-            dx, dy = int(msg.get("dx", 0)), int(msg.get("dy", 0))
+            dx, dy = _int(msg.get("dx")), _int(msg.get("dy"))
             self.mouse.emit([(EV_REL, REL_X, max(-200, min(200, dx))), (EV_REL, REL_Y, max(-200, min(200, dy)))])
         elif t == "scroll":
-            self.mouse.emit([(EV_REL, REL_WHEEL, max(-10, min(10, int(msg.get("dy", 0)))))])
+            self.mouse.emit([(EV_REL, REL_WHEEL, max(-10, min(10, _int(msg.get("dy")))))])
         elif t == "click" and msg.get("b", "left") in MOUSE_BUTTONS:
             code = MOUSE_BUTTONS[msg.get("b", "left")]
             self.mouse.emit([(EV_KEY, code, 1)])
             self.mouse.emit([(EV_KEY, code, 0)])
 
-    def _set(self, ev: tuple[int, int], value: int, held: dict) -> None:
-        self.pad.emit([(ev[0], ev[1], value)])
+    def _set(self, slot: int, ev: tuple[int, int], value: int, held: dict) -> None:
+        self.pad_for(slot).emit([(ev[0], ev[1], value)])
         if value:
             held[ev] = value
         else:
             held.pop(ev, None)
 
-    def release(self, held: dict) -> None:
+    def release(self, held: dict, slot: int = 1) -> None:
         """Lets go of everything a phone was holding (it disconnected mid-press)."""
-        for (kind, code) in list(held):
-            self.pad.emit([(kind, code, 0)])
+        if held and slot in self.pads:
+            for (kind, code) in list(held):
+                self.pads[slot].emit([(kind, code, 0)])
         held.clear()
 
     def type_text(self, s: str) -> None:
         shift = KEYS["leftshift"]
-        for ch in s:
+        for ch in fold(s):
             if ch not in CHAR_KEYS:
-                continue  # non-ASCII characters can't be typed through a US layout
+                continue  # emoji and other symbols can't be typed through a US layout
             code, needs_shift = CHAR_KEYS[ch]
             seq = [(EV_KEY, shift, 1)] if needs_shift else []
             seq += [(EV_KEY, code, 1), (EV_KEY, code, 0)]
@@ -225,8 +300,17 @@ class Input:
                 self.keyboard.emit([e])
 
     def close(self):
-        for d in (self.pad, self.keyboard, self.mouse):
+        for t in self._timers.values():
+            t.cancel()
+        for d in (*self.pads.values(), self.keyboard, self.mouse):
             d.close()
+
+
+def _int(v) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 # ---------- HDMI-CEC ----------

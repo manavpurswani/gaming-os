@@ -1,18 +1,14 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, useNav } from './nav';
+import { Avatar, Clock, Hints, type Action } from './Bits';
+import { LangContext, pickLang, translate, type Key, type Lang } from './i18n';
+import { api, focusEl, useNav, type PadKind } from './nav';
+import { Dialog, Idle, Launching, MenuButton } from './Overlays';
+import { Search } from './Search';
 import { Settings } from './Settings';
+import { Tile, type Item } from './Tile';
 
-export interface Item {
-  id: string;
-  kind: 'game' | 'watch' | 'music' | 'app';
-  source: string;
-  title: string;
-  art: string;
-  color: string;
-  last_played: number;
-  note: string;
-}
+export type { Item };
 export interface Profile {
   id: string;
   name: string;
@@ -22,7 +18,10 @@ export interface Profile {
 export interface State {
   version: string;
   demo: boolean;
-  settings: { region: string; services: string[]; browser: string; cec: boolean; tmdb_key_set: boolean; profiles: Profile[]; port: number };
+  settings: {
+    region: string; services: string[]; browser: string; cec: boolean; tmdb_key_set: boolean; profiles: Profile[]; port: number;
+    language: string; text_size: number; button_labels: string; idle_minutes: number; hidden: string[];
+  };
   input: boolean;
   cec: string | null;
   remote_url: string;
@@ -36,240 +35,77 @@ interface Library {
 }
 
 type View = 'home' | 'games' | 'watch' | 'search' | 'settings';
+const VIEWS: View[] = ['home', 'games', 'watch', 'search', 'settings'];
 
-/* ---------- Tiles ---------- */
-
-function Tile({ item, size = 'md', onOpen, fav }: { item: Item; size?: 'md' | 'lg'; onOpen: (i: Item) => void; fav?: boolean }) {
-  const [broken, setBroken] = useState(false);
-  const portrait = item.kind === 'game';
-  const w = portrait ? (size === 'lg' ? 'w-[196px]' : 'w-[150px]') : size === 'lg' ? 'w-[300px]' : 'w-[230px]';
-  const h = portrait ? (size === 'lg' ? 'h-[294px]' : 'h-[225px]') : size === 'lg' ? 'h-[169px]' : 'h-[130px]';
-  return (
-    <button
-      type="button"
-      data-nav
-      data-item={item.id}
-      onClick={() => onOpen(item)}
-      className={`tile group relative shrink-0 overflow-hidden rounded-2xl bg-raised text-left ${w} ${h}`}
-      style={{ background: item.art && !broken ? undefined : item.color || 'var(--raised)' }}
-      aria-label={`${item.title}${item.note ? `, ${item.note}` : ''}`}
-    >
-      {item.art && !broken ? (
-        <img src={item.art} alt="" loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover" />
-      ) : (
-        <span className={`absolute inset-0 flex items-end bg-[linear-gradient(140deg,rgb(255_255_255/0.2),transparent_55%,rgb(0_0_0/0.25))] p-4 font-bold leading-tight ${portrait ? 'text-xl' : 'text-2xl'}`}>{item.title}</span>
-      )}
-      {fav && (
-        <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-warn" aria-hidden="true">
-          ★
-        </span>
-      )}
-      <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-sm font-semibold opacity-0 transition-opacity duration-100 group-focus:opacity-100">
-        {item.title}
-      </span>
-    </button>
-  );
-}
-
-function Row({ title, items, onOpen, size, favs }: { title: string; items: Item[]; onOpen: (i: Item) => void; size?: 'md' | 'lg'; favs: string[] }) {
+function Row({ id, title, items, onOpen, size, favs }: { id: string; title: string; items: Item[]; onOpen: (i: Item) => void; size?: 'md' | 'lg'; favs: string[] }) {
   if (!items.length) return null;
   return (
-    <section className="mb-10">
-      <h2 className="mb-3 px-14 text-xl font-bold text-ink/90">{title}</h2>
-      <div className="no-scrollbar flex gap-5 overflow-x-auto px-14 py-3">
+    <section className="mb-[1.6rem]" aria-label={title}>
+      <h2 className="mb-[0.2rem] px-[3.5rem] text-[1.3rem] font-bold text-ink/90">{title}</h2>
+      <div data-row={id} className="no-scrollbar flex gap-[1.1rem] overflow-x-auto px-[3.5rem] py-[0.8rem]">
         {items.map((i) => <Tile key={i.id} item={i} size={size} onOpen={onOpen} fav={favs.includes(i.id)} />)}
       </div>
     </section>
   );
 }
 
-/* ---------- The focused item fills the room ---------- */
+const SOURCE_KEY: Record<string, Key> = { steam: 'srcSteam', shortcut: 'srcShortcut', heroic: 'srcHeroic', lutris: 'srcLutris', retroarch: 'srcRetroarch', service: 'srcService', flatpak: 'srcFlatpak' };
 
-const SOURCE: Record<string, string> = { steam: 'Steam', shortcut: 'Non-Steam', heroic: 'Epic & GOG', lutris: 'Lutris', service: 'Streaming', flatpak: 'App', demo: 'Demo' };
-
-function ago(epoch: number): string {
+function ago(lang: Lang, epoch: number): string {
   if (!epoch) return '';
   const days = Math.floor((Date.now() / 1000 - epoch) / 86400);
-  if (days < 1) return 'Played today';
-  if (days === 1) return 'Played yesterday';
-  if (days < 30) return `Played ${days} days ago`;
-  return `Played ${new Date(epoch * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  if (days < 1) return translate(lang, 'playedToday');
+  if (days === 1) return translate(lang, 'playedYesterday');
+  if (days < 30) return translate(lang, 'playedDaysAgo', { n: days });
+  return translate(lang, 'playedOn', { date: new Date(epoch * 1000).toLocaleDateString(lang, { month: 'short', day: 'numeric' }) });
 }
 
 /** Like a console: whatever has focus lights the room behind everything, its art blurred and dim. */
 function Ambient({ item }: { item: Item | null }) {
+  const reduce = useReducedMotion();
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
       <AnimatePresence>
         {item && (
-          <motion.div key={item.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25, ease: 'easeOut' }} className="absolute inset-0">
-            {item.art ? (
-              <img src={item.art} alt="" className="h-full w-full scale-125 object-cover opacity-55 blur-[70px] saturate-150" />
+          <motion.div key={item.id} initial={{ opacity: reduce ? 1 : 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25, ease: 'easeOut' }} className="absolute inset-0">
+            {item.art && item.art_style !== 'icon' ? (
+              <img src={item.art} alt="" className="h-full w-full scale-125 object-cover opacity-50 blur-[70px] saturate-150" />
             ) : (
-              <div className="h-full w-full opacity-40" style={{ background: `radial-gradient(60% 70% at 30% 20%, ${item.color || '#2a3140'}, transparent 70%)` }} />
+              <div className="h-full w-full opacity-45" style={{ background: `radial-gradient(60% 70% at 30% 20%, ${item.color || '#2a3140'}, transparent 70%)` }} />
             )}
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Keeps text readable over any art */}
-      <div className="absolute inset-0 bg-gradient-to-b from-ground/40 via-ground/70 to-ground" />
+      <div className="absolute inset-0 bg-gradient-to-b from-ground/40 via-ground/75 to-ground" />
     </div>
   );
 }
 
 /** The focused item's name and details, in a slot of fixed height so rows never jump. */
-function Marquee({ item }: { item: Item | null }) {
+function Marquee({ item, lang }: { item: Item | null; lang: Lang }) {
+  const reduce = useReducedMotion();
+  const src = item ? (SOURCE_KEY[item.source] ? translate(lang, SOURCE_KEY[item.source]) : item.source) : '';
   return (
-    <div className="h-20 shrink-0 px-14" aria-live="polite">
+    <div className="h-[5.6rem] shrink-0 px-[3.5rem]">
       {item && (
-        <motion.div key={item.id} initial={{ y: 6 }} animate={{ y: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }}>
-          <p className="truncate text-4xl font-extrabold tracking-tight">{item.title}</p>
-          <p className="mt-1 text-lg text-muted">{[SOURCE[item.source] ?? item.source, ago(item.last_played), item.note.toLowerCase() === item.source ? '' : item.note].filter(Boolean).join('  ·  ')}</p>
+        <motion.div key={item.id} initial={{ y: reduce ? 0 : 6 }} animate={{ y: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }}>
+          <p className="truncate text-[2.6rem] font-extrabold leading-tight tracking-tight">{item.title}</p>
+          <p className="mt-[0.1rem] text-[1.15rem] text-muted">{[src, ago(lang, item.last_played), item.note.toLowerCase() === item.source ? '' : item.note].filter(Boolean).join('  ·  ')}</p>
         </motion.div>
       )}
     </div>
   );
 }
 
-/* ---------- Clock with a stable width ---------- */
-
-function Clock() {
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 15_000);
-    return () => clearInterval(t);
-  }, []);
-  return <span className="num text-2xl font-semibold">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
-}
-
-/* ---------- Search ---------- */
-
-const KEYS = 'abcdefghijklmnopqrstuvwxyz1234567890'.split('');
-
-interface Offer { provider: string; kind: string; service: string | null; on_this_box: boolean }
-interface WatchResult { title: string; year: string; type: string; poster: string; offers: Offer[] }
-
-function Search({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void }) {
-  const [q, setQ] = useState('');
-  const [owned, setOwned] = useState<(Item & { score: number })[]>([]);
-  const [watch, setWatch] = useState<{ configured: boolean; results?: WatchResult[]; error?: string; fallback?: string; region?: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
-  useEffect(() => {
-    if (!q.trim()) {
-      setOwned([]);
-      setWatch(null);
-      return;
-    }
-    const t = setTimeout(async () => {
-      setBusy(true);
-      const [o, w] = await Promise.all([api<{ owned: (Item & { score: number })[] }>(`/api/search?q=${encodeURIComponent(q)}`), api<typeof watch>(`/api/watch?q=${encodeURIComponent(q)}`).catch(() => null)]);
-      setOwned(o.owned);
-      setWatch(w);
-      setBusy(false);
-    }, 350);
-    return () => clearTimeout(t);
-  }, [q]);
-  const service = (sid: string | null) => items.find((i) => i.id === `service:${sid}`);
-  return (
-    <div className="grid h-full grid-cols-[420px_1fr] gap-10 px-14">
-      <div>
-        <input
-          ref={input}
-          data-nav
-          data-nav-default
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="A game, a film, a show…"
-          className="h-16 w-full rounded-2xl bg-raised px-5 text-2xl outline-none placeholder:text-muted"
-          aria-label="Search"
-        />
-        <div className="mt-4 grid grid-cols-6 gap-2" aria-label="On-screen keyboard">
-          {KEYS.map((k) => (
-            <button key={k} type="button" data-nav onClick={() => setQ((x) => x + k)} className="h-12 rounded-xl bg-surface text-xl font-semibold uppercase">
-              {k}
-            </button>
-          ))}
-          <button type="button" data-nav onClick={() => setQ((x) => x + ' ')} className="col-span-3 h-12 rounded-xl bg-surface font-semibold">Space</button>
-          <button type="button" data-nav onClick={() => setQ((x) => x.slice(0, -1))} className="col-span-2 h-12 rounded-xl bg-surface font-semibold">Delete</button>
-          <button type="button" data-nav onClick={() => setQ('')} className="h-12 rounded-xl bg-surface font-semibold">Clear</button>
-        </div>
-        <p className="mt-4 text-sm text-muted">Tip: type on your phone's keyboard from the remote page.</p>
-      </div>
-      <div className="no-scrollbar min-w-0 overflow-y-auto pb-20">
-        {!q && <p className="mt-4 text-2xl text-muted">Search your games and apps, and find where to watch any film or show.</p>}
-        {q && (
-          <>
-            <h2 className="mb-3 text-xl font-bold">In your library</h2>
-            {owned.length ? (
-              <div className="no-scrollbar -mx-2 flex gap-4 overflow-x-auto px-2 py-3">{owned.map((i) => <Tile key={i.id} item={i} onOpen={onOpen} />)}</div>
-            ) : (
-              <p className="text-muted">{busy ? 'Searching…' : `You don't own anything called “${q}”.`}</p>
-            )}
-            <h2 className="mb-3 mt-8 text-xl font-bold">Where to watch</h2>
-            {watch && !watch.configured && (
-              <p className="max-w-xl text-muted">Add a free TMDB key in Settings to see which of your streaming services has “{q}”. Until then, search it on JustWatch from your phone.</p>
-            )}
-            {watch?.error && <p className="text-warn">{watch.error}</p>}
-            {watch?.results?.length === 0 && <p className="text-muted">Nothing found for “{q}”.</p>}
-            <div className="space-y-3">
-              {watch?.results?.map((r) => {
-                const here = r.offers.filter((o) => o.on_this_box);
-                const elsewhere = [...new Set(r.offers.filter((o) => !o.on_this_box).map((o) => o.provider))];
-                return (
-                  <div key={r.title + r.year} className="flex gap-4 rounded-2xl bg-surface p-3">
-                    {r.poster ? <img src={r.poster} alt="" className="h-[105px] w-[70px] rounded-lg object-cover" /> : <div className="h-[105px] w-[70px] rounded-lg bg-raised" />}
-                    <div className="min-w-0">
-                      <p className="text-lg font-semibold">
-                        {r.title} <span className="text-muted">{r.year}</span>
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {[...new Map(here.map((o) => [o.service, o])).values()].map((o) => {
-                          const s = service(o.service);
-                          return s ? (
-                            <button key={o.provider} type="button" data-nav onClick={() => onOpen(s)} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-accent-ink">
-                              Watch on {s.title}
-                            </button>
-                          ) : null;
-                        })}
-                        {elsewhere.length > 0 && <span className="text-sm text-muted">Also on {elsewhere.slice(0, 5).join(', ')}</span>}
-                        {!r.offers.length && <span className="text-sm text-muted">Not streaming in {watch.region}</span>}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {watch?.configured && <p className="mt-6 text-xs text-muted">Streaming data from JustWatch via TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* ---------- Profile picker ---------- */
-
-function Avatar({ p, size = 40 }: { p: Profile; size?: number }) {
-  return (
-    <span className="flex items-center justify-center rounded-full font-bold text-black/80" style={{ background: p.color, width: size, height: size, fontSize: size * 0.42 }}>
-      {p.name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function ProfilePicker({ profiles, onPick }: { profiles: Profile[]; onPick: (id: string) => void }) {
+function ProfilePicker({ profiles, onPick, t }: { profiles: Profile[]; onPick: (id: string) => void; t: (k: Key) => string }) {
   return (
     <div className="flex h-full flex-col items-center justify-center">
-      <h1 className="mb-12 text-4xl font-bold">Who's playing?</h1>
-      <div className="flex gap-10">
+      <h1 className="mb-[2.4rem] text-[2.4rem] font-bold">{t('whoIsPlaying')}</h1>
+      <div className="flex flex-wrap justify-center gap-[2rem]">
         {profiles.map((p, i) => (
-          <button key={p.id} type="button" data-nav {...(i === 0 ? { 'data-nav-default': true } : {})} onClick={() => onPick(p.id)} className="tile flex flex-col items-center gap-4 rounded-3xl p-6">
-            <Avatar p={p} size={140} />
-            <span className="text-2xl font-semibold">{p.name}</span>
+          <button key={p.id} type="button" data-nav {...(i === 0 ? { 'data-nav-default': true } : {})} onClick={() => onPick(p.id)} className="tile flex w-[10rem] flex-col items-center gap-[0.9rem] rounded-[1.4rem] p-[1.2rem]">
+            <Avatar name={p.name} color={p.color} size={7} />
+            <span className="max-w-full truncate text-[1.4rem] font-semibold">{p.name}</span>
           </button>
         ))}
       </div>
@@ -277,67 +113,125 @@ function ProfilePicker({ profiles, onPick }: { profiles: Profile[]; onPick: (id:
   );
 }
 
-/* ---------- The TV app ---------- */
+/** Root text size follows the screen (720p, 1080p and 4K look the same) times the chosen text size. */
+function useScreenScale(scale: number) {
+  useEffect(() => {
+    document.documentElement.classList.add('tv');
+    document.documentElement.style.setProperty('--ui-scale', String(scale || 1));
+  }, [scale]);
+}
 
 export function TV() {
   const [state, setState] = useState<State | null>(null);
   const [lib, setLib] = useState<Library | null>(null);
+  const [offline, setOffline] = useState(false);
   const [view, setView] = useState<View>('home');
   const [profile, setProfile] = useState<string | null>(() => sessionStorage.getItem('couch-profile'));
   const [toast, setToast] = useState<string | null>(null);
   const [power, setPower] = useState(false);
+  const [options, setOptions] = useState<Item | null>(null);
+  const [launching, setLaunching] = useState<Item | null>(null);
+  const [idle, setIdle] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const [seenPad, setSeenPad] = useState<PadKind>('keyboard');
   const toastTimer = useRef(0);
+  const lastInput = useRef(Date.now());
+  const doneLaunching = useCallback(() => setLaunching(null), []);
+  const wake = useCallback(() => {
+    lastInput.current = Date.now();
+    setIdle(false);
+  }, []);
 
-  const say = (t: string) => {
-    setToast(t);
+  const lang = pickLang(state?.settings.language);
+  const t = useCallback((k: Key, v?: Record<string, string | number>) => translate(lang, k, v), [lang]);
+  useScreenScale(state?.settings.text_size ?? 1);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const say = useCallback((text: string) => {
+    setToast(text);
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3500);
-  };
+  }, []);
 
   const load = useCallback(async () => {
-    const s = await api<State>('/api/state');
-    setState(s);
-    setLib(await api<Library>(`/api/library?profile=${profile ?? ''}`));
+    try {
+      const s = await api<State>('/api/state');
+      setState(s);
+      setLib(await api<Library>(`/api/library?profile=${profile ?? ''}`));
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    }
   }, [profile]);
 
   useEffect(() => {
-    load().catch(() => say("Couldn't reach the Couch server."));
+    load();
   }, [load]);
 
-  // Live events: phones connecting, library changes.
+  // Live events: phones connecting, library changes, text typed on a phone while Couch is in front.
   useEffect(() => {
     let ws: WebSocket | null = null;
     let stop = false;
     const connect = () => {
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-      ws.onopen = () => ws?.send(JSON.stringify({ t: 'hello', role: 'tv' }));
+      const report = () => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: 'front', front: document.visibilityState === 'visible' && document.hasFocus() }));
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ t: 'hello', role: 'tv' }));
+        report();
+        if (offline) load();
+      };
+      window.addEventListener('focus', report);
+      window.addEventListener('blur', report);
+      document.addEventListener('visibilitychange', report);
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
         if (m.t === 'phones') {
           setState((s) => (s ? { ...s, phones: m.n } : s));
-          if (m.n > 0) say('Phone connected');
+          if (m.joined) say(translate(lang, 'phoneConnected'));
         }
-        if (m.t === 'library') load();
+        if (m.t === 'library' || m.t === 'settings') load();
+        if (m.t === 'type') typeIntoPage(String(m.s ?? ''));
       };
-      ws.onclose = () => !stop && setTimeout(connect, 2000);
+      ws.onclose = () => {
+        window.removeEventListener('focus', report);
+        window.removeEventListener('blur', report);
+        document.removeEventListener('visibilitychange', report);
+        if (!stop) setTimeout(connect, 2000);
+      };
     };
     connect();
     return () => {
       stop = true;
       ws?.close();
     };
-  }, [load]);
+  }, [load, lang, say]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Text from the phone: into the focused field, or into Search. Accents and ñ work this way. */
+  const typeIntoPage = (s: string) => {
+    const el = document.activeElement as HTMLInputElement | null;
+    if (el && el.tagName === 'INPUT' && el.type !== 'checkbox') {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(el, el.value + s);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      setView('search');
+      setQuery((q) => q + s);
+    }
+  };
 
   const profiles = state?.settings.profiles ?? [];
   const me = profiles.find((p) => p.id === profile) ?? profiles[0];
   const favs = lib?.favorites ?? [];
-  const items = lib?.items ?? [];
+  const hidden = state?.settings.hidden ?? [];
+  const items = useMemo(() => (lib?.items ?? []).filter((i) => !hidden.includes(i.id)), [lib, hidden]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   useEffect(() => {
     const onFocus = (e: FocusEvent) => {
       const id = (e.target as HTMLElement | null)?.closest?.('[data-item]')?.getAttribute('data-item');
-      if (id) setFocusedId(id);
+      setFocusedId(id ?? null);
     };
     document.addEventListener('focusin', onFocus);
     return () => document.removeEventListener('focusin', onFocus);
@@ -345,190 +239,262 @@ export function TV() {
   const focused = useMemo(() => items.find((i) => i.id === focusedId) ?? null, [items, focusedId]);
 
   const open = async (i: Item) => {
-    const r = await api<{ ok: boolean; demo?: boolean; message?: string }>('/api/launch', { id: i.id, profile: me?.id });
-    if (r.ok) say(`Opening ${i.title}…`);
-    else if (r.demo) say(`Demo mode: on a real box this opens ${i.title}.`);
-    else say(r.message ?? `Couldn't open ${i.title}.`);
-    setLib(await api<Library>(`/api/library?profile=${me?.id ?? ''}`));
+    try {
+      const r = await api<{ ok: boolean; message?: string }>('/api/launch', { id: i.id, profile: me?.id });
+      if (r.ok) setLaunching(i);
+      else say(r.message ?? t('couldNotOpen', { title: i.title }));
+    } catch (e) {
+      say((e as Error).message || t('couldNotOpen', { title: i.title }));
+    }
+    api<Library>(`/api/library?profile=${me?.id ?? ''}`).then(setLib).catch(() => {});
   };
 
-  const toggleFavorite = async () => {
-    const id = (document.activeElement as HTMLElement | null)?.dataset.item;
-    if (!id || !me) return;
-    await api('/api/profiles', { action: 'favorite', id: me.id, item: id });
-    say(favs.includes(id) ? 'Removed from favourites' : 'Added to favourites');
+  const focusedItem = () => {
+    const id = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-item]')?.dataset.item;
+    return items.find((i) => i.id === id) ?? null;
+  };
+
+  const toggleFavorite = async (it: Item | null = focusedItem()) => {
+    if (!it || !me) return;
+    const was = favs.includes(it.id);
+    await api('/api/profiles', { action: 'favorite', id: me.id, item: it.id });
+    say(was ? t('removedFav') : t('addedFav'));
     load();
   };
 
+  const hide = async (it: Item) => {
+    await api('/api/settings', { hidden: [...hidden, it.id] });
+    say(t('hidden', { title: it.title }));
+    load();
+  };
+
+  const go = (v: View) => {
+    setView(v);
+    (document.activeElement as HTMLElement | null)?.blur();
+  };
+
+  const dialogOpen = power || !!options || !!launching;
   useNav({
-    back: () => (power ? setPower(false) : view !== 'home' ? setView('home') : null),
-    search: () => setView('search'),
-    menu: () => setView('settings'),
-    favorite: toggleFavorite,
+    back: () => {
+      if (launching) return setLaunching(null);
+      if (options) return setOptions(null);
+      if (power) return setPower(false);
+      if (view !== 'home') go('home');
+    },
+    search: () => !dialogOpen && go('search'),
+    menu: () => !dialogOpen && go('settings'),
+    favorite: () => !dialogOpen && toggleFavorite(),
+    options: () => {
+      if (dialogOpen) return;
+      const it = focusedItem();
+      if (it) setOptions(it);
+    },
+    section: (d) => {
+      if (dialogOpen) return;
+      go(VIEWS[(VIEWS.indexOf(view) + d + VIEWS.length) % VIEWS.length]);
+    },
+    activity: () => {
+      lastInput.current = Date.now();
+    },
+    pad: (k) => setSeenPad(k),
   });
+
+  // Dim when idle (OLED care). Never while something is opening.
+  const idleMinutes = state?.settings.idle_minutes ?? 10;
+  useEffect(() => {
+    if (!idleMinutes) return;
+    const id = setInterval(() => {
+      if (!launching && Date.now() - lastInput.current > idleMinutes * 60_000) setIdle(true);
+    }, 5_000);
+    return () => clearInterval(id);
+  }, [idleMinutes, launching]);
 
   // Put focus somewhere sensible whenever the screen changes.
   useEffect(() => {
-    const t = setTimeout(() => {
-      const target = document.querySelector<HTMLElement>('main [data-nav-default]') ?? document.querySelector<HTMLElement>('main [data-nav]');
-      if (!document.activeElement || document.activeElement === document.body || !document.activeElement.closest('main')) target?.focus();
+    const id = setTimeout(() => {
+      if (document.querySelector('[data-trap]')) return;
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.closest('main')) focusEl(document.querySelector<HTMLElement>('main [data-nav-default]') ?? document.querySelector<HTMLElement>('main [data-nav]'));
     }, 60);
-    return () => clearTimeout(t);
+    return () => clearTimeout(id);
   }, [view, lib, profile]);
 
-  const games = useMemo(() => items.filter((i) => i.kind === 'game').sort((a, b) => a.title.localeCompare(b.title)), [items]);
+  const games = useMemo(() => items.filter((i) => i.kind === 'game').sort((a, b) => a.title.localeCompare(b.title, lang)), [items, lang]);
   const watch = items.filter((i) => i.kind === 'watch');
   const music = items.filter((i) => i.kind === 'music');
   const apps = items.filter((i) => i.kind === 'app');
   const favorites = favs.map((f) => items.find((i) => i.id === f)).filter((i): i is Item => !!i);
+  const recent = (lib?.recent ?? []).filter((i) => !hidden.includes(i.id));
   const sources = [...new Set(games.map((g) => g.source))];
 
-  if (state && profiles.length > 1 && !profile) {
+  const kind: PadKind = state?.settings.button_labels && state.settings.button_labels !== 'auto' ? (state.settings.button_labels as PadKind) : seenPad;
+
+  if (offline && !state) {
     return (
-      <ProfilePicker
-        profiles={profiles}
-        onPick={(id) => {
-          sessionStorage.setItem('couch-profile', id);
-          setProfile(id);
-        }}
-      />
+      <LangContext.Provider value={lang}>
+        <div className="flex h-full items-center justify-center px-[3.5rem] text-center">
+          <p className="max-w-[36rem] text-[1.6rem] text-muted" role="alert">{t('serverDown')}</p>
+        </div>
+      </LangContext.Provider>
     );
   }
 
-  const tabs: [View, string][] = [['home', 'Home'], ['games', 'Games'], ['watch', 'Watch & listen'], ['search', 'Search'], ['settings', 'Settings']];
+  if (state && profiles.length > 1 && !profile) {
+    return (
+      <LangContext.Provider value={lang}>
+        <ProfilePicker
+          t={t}
+          profiles={profiles}
+          onPick={(id) => {
+            sessionStorage.setItem('couch-profile', id);
+            setProfile(id);
+          }}
+        />
+        <Hints kind={kind} actions={['open']} />
+      </LangContext.Provider>
+    );
+  }
+
+  const tabs: [View, Key][] = [['home', 'home'], ['games', 'games'], ['watch', 'watch'], ['search', 'search'], ['settings', 'settings']];
+  const hints: Action[] = view === 'settings' || view === 'search' ? ['open', 'back', 'sections'] : ['open', 'back', 'fav', 'options', 'search', 'settings'];
+  const noGames = lib && !games.length;
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden">
-      <Ambient item={view === 'settings' || view === 'search' ? null : focused} />
-      <header className="relative flex h-24 shrink-0 items-center gap-8 px-14">
-        <span className="text-2xl font-extrabold tracking-tight">Couch</span>
-        <nav className="flex gap-2" aria-label="Sections">
-          {tabs.map(([v, label]) => (
-            <button key={v} type="button" data-nav onClick={() => setView(v)} aria-current={view === v} className={`rounded-full px-5 py-2 text-lg font-semibold ${view === v ? 'bg-ink text-ground' : 'text-muted'}`}>
-              {label}
+    <LangContext.Provider value={lang}>
+      <div className="relative flex h-full flex-col overflow-hidden" aria-hidden={idle || undefined}>
+        <Ambient item={view === 'settings' || view === 'search' ? null : focused} />
+        <header className="relative flex h-[5rem] shrink-0 items-center gap-[1.6rem] px-[3.5rem] pt-[0.6rem]">
+          <span className="text-[1.5rem] font-extrabold tracking-tight">Couch</span>
+          <nav className="flex gap-[0.3rem]" aria-label={t('hintSections')}>
+            {tabs.map(([v, label]) => (
+              <button key={v} type="button" data-nav onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={`rounded-full px-[1rem] py-[0.4rem] text-[1.1rem] font-semibold ${view === v ? 'bg-ink text-ground' : 'text-muted'}`}>
+                {t(label)}
+              </button>
+            ))}
+          </nav>
+          <span className="flex-1" />
+          {state?.demo && <span className="rounded-full bg-warn/15 px-[0.8rem] py-[0.25rem] text-[0.9rem] font-semibold text-warn">{t('simulated')}</span>}
+          {(state?.phones ?? 0) > 0 && (
+            <span className="flex items-center gap-[0.4rem] text-[1.05rem] text-muted" aria-label={t(state!.phones === 1 ? 'phonesNow' : 'phonesNowPlural', { n: state!.phones })}>
+              <svg width="1em" height="1em" viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="1.5" width="10" height="17" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="10" cy="15.2" r="1" fill="currentColor" /></svg>
+              <span className="num">{state?.phones}</span>
+            </span>
+          )}
+          <Clock className="text-[1.4rem] font-semibold" />
+          {me && (
+            <button
+              type="button"
+              data-nav
+              onClick={() => {
+                sessionStorage.removeItem('couch-profile');
+                setProfile(null);
+              }}
+              aria-label={t('switchProfile', { name: me.name })}
+              className="rounded-full"
+            >
+              <Avatar name={me.name} color={me.color} />
             </button>
-          ))}
-        </nav>
-        <span className="flex-1" />
-        {state?.demo && <span className="rounded-full bg-warn/15 px-3 py-1 text-sm font-semibold text-warn">Demo library</span>}
-        {(state?.phones ?? 0) > 0 && (
-          <span className="flex items-center gap-2 text-muted" title="Phone connected">
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="1.5" width="10" height="17" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="10" cy="15.2" r="1" fill="currentColor" /></svg>
-            <span className="num">{state?.phones}</span>
-          </span>
-        )}
-        <Clock />
-        {me && (
-          <button
-            type="button"
-            data-nav
-            onClick={() => {
-              sessionStorage.removeItem('couch-profile');
-              setProfile(null);
-            }}
-            aria-label={`Profile: ${me.name}. Switch profile`}
-            className="rounded-full"
-          >
-            <Avatar p={me} />
+          )}
+          <button type="button" data-nav onClick={() => setPower(true)} aria-label={t('power')} className="flex h-[2.3rem] w-[2.3rem] items-center justify-center rounded-full bg-surface">
+            <svg width="1.1rem" height="1.1rem" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 3v8M6.2 5.8a7 7 0 1 0 9.6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
           </button>
-        )}
-        <button type="button" data-nav onClick={() => setPower(true)} aria-label="Power" className="flex h-11 w-11 items-center justify-center rounded-full bg-surface">
-          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 3v8M6.2 5.8a7 7 0 1 0 9.6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-        </button>
-      </header>
+        </header>
 
-      {(view === 'home' || view === 'games' || view === 'watch') && <div className="relative"><Marquee item={focused} /></div>}
-      <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-24">
-        {!lib && (
-          <div className="px-14">
-            <div className="mb-3 h-6 w-40 animate-pulse rounded bg-surface" />
-            <div className="flex gap-5">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-[294px] w-[196px] animate-pulse rounded-2xl bg-surface" />)}</div>
-          </div>
-        )}
-        {lib && view === 'home' && (
-          <>
-            <Row title="Continue" items={lib.recent.slice(0, 8)} onOpen={open} size="lg" favs={favs} />
-            <Row title="Favourites" items={favorites} onOpen={open} favs={favs} />
-            <Row title="Watch" items={watch} onOpen={open} favs={favs} />
-            <Row title="Games" items={games} onOpen={open} favs={favs} />
-            <Row title="Music" items={music} onOpen={open} favs={favs} />
-            <Row title="Apps" items={apps} onOpen={open} favs={favs} />
-            {!items.length && <p className="px-14 text-2xl text-muted">No games found yet. Install some in Steam, Heroic or Lutris, then choose Rescan in Settings.</p>}
-          </>
-        )}
-        {lib && view === 'games' && (
-          <div className="px-14">
-            <div className="mb-6 flex gap-2">
-              {['all', ...sources].map((s) => (
-                <button key={s} type="button" data-nav onClick={() => setFilter(s)} className={`rounded-full px-4 py-1.5 font-semibold capitalize ${filter === s ? 'bg-accent text-accent-ink' : 'bg-surface text-muted'}`}>
-                  {s === 'shortcut' ? 'Non-Steam' : s === 'heroic' ? 'Epic & GOG' : s}
-                </button>
-              ))}
+        {(view === 'home' || view === 'games' || view === 'watch') && <div className="relative"><Marquee item={focused} lang={lang} /></div>}
+        <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-[4.5rem]">
+          {!lib && (
+            <div className="px-[3.5rem]" aria-busy="true">
+              <div className="mb-[0.6rem] h-[1.3rem] w-[8rem] rounded bg-surface" />
+              <div className="flex gap-[1.1rem]">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-[16.5rem] w-[11rem] rounded-[0.9rem] bg-surface" />)}</div>
             </div>
-            <div className="grid grid-cols-[repeat(auto-fill,150px)] gap-6">
-              {games.filter((g) => filter === 'all' || g.source === filter).map((g) => <Tile key={g.id} item={g} onOpen={open} fav={favs.includes(g.id)} />)}
+          )}
+          {lib && view === 'home' && (
+            <>
+              <Row id="continue" title={t('rowContinue')} items={recent.slice(0, 8)} onOpen={open} size="lg" favs={favs} />
+              <Row id="favourites" title={t('rowFavourites')} items={favorites} onOpen={open} favs={favs} />
+              {noGames ? null : <Row id="games" title={t('rowGames')} items={games} onOpen={open} favs={favs} />}
+              <Row id="watch" title={t('rowWatch')} items={watch} onOpen={open} favs={favs} size={noGames ? 'lg' : 'md'} />
+              <Row id="music" title={t('rowMusic')} items={music} onOpen={open} favs={favs} />
+              <Row id="apps" title={t('rowApps')} items={apps} onOpen={open} favs={favs} />
+              {!items.length && <p className="max-w-[44rem] px-[3.5rem] text-[1.4rem] leading-snug text-muted">{t('emptyLibrary')}</p>}
+            </>
+          )}
+          {lib && view === 'games' && (
+            <div className="px-[3.5rem]">
+              <div className="mb-[1rem] flex flex-wrap gap-[0.5rem]">
+                {['all', ...sources].map((s) => (
+                  <button key={s} type="button" data-nav aria-pressed={filter === s} onClick={() => setFilter(s)} className={`rounded-full px-[1rem] py-[0.35rem] text-[1.05rem] font-semibold ${filter === s ? 'bg-accent text-accent-ink' : 'bg-surface text-muted'}`}>
+                    {s === 'all' ? t('all') : SOURCE_KEY[s] ? t(SOURCE_KEY[s]) : s}
+                  </button>
+                ))}
+              </div>
+              <div data-row="grid" className="grid grid-cols-[repeat(auto-fill,8.5rem)] gap-[1.2rem] py-[0.4rem]">
+                {games.filter((g) => filter === 'all' || g.source === filter).map((g) => <Tile key={g.id} item={g} onOpen={open} fav={favs.includes(g.id)} />)}
+              </div>
+              {!games.length && <p className="text-[1.3rem] text-muted">{t('emptyLibrary')}</p>}
             </div>
-          </div>
-        )}
-        {lib && view === 'watch' && (
-          <>
-            <Row title="Watch" items={watch} onOpen={open} size="lg" favs={favs} />
-            <Row title="Music" items={music} onOpen={open} size="lg" favs={favs} />
-            <Row title="Apps" items={apps} onOpen={open} favs={favs} />
-            <p className="px-14 text-sm text-muted">Streaming apps open full screen in the browser. Picture quality is whatever each service allows on Linux browsers, often lower than on a TV app.</p>
-          </>
-        )}
-        {view === 'search' && <Search items={items} onOpen={open} />}
-        {view === 'settings' && state && <Settings state={state} reload={load} say={say} />}
-      </main>
+          )}
+          {lib && view === 'watch' && (
+            <>
+              <Row id="watch-big" title={t('rowWatch')} items={watch} onOpen={open} size="lg" favs={favs} />
+              <Row id="music-big" title={t('rowMusic')} items={music} onOpen={open} size="lg" favs={favs} />
+              <Row id="apps-big" title={t('rowApps')} items={apps} onOpen={open} favs={favs} />
+              <p className="max-w-[48rem] px-[3.5rem] text-[1rem] text-muted">{t('streamingNote')}</p>
+            </>
+          )}
+          {view === 'search' && <Search items={items} onOpen={open} query={query} setQuery={setQuery} />}
+          {view === 'settings' && state && <Settings state={state} reload={load} say={say} />}
+        </main>
 
-      <footer className="pointer-events-none fixed inset-x-0 bottom-0 flex h-14 items-center gap-6 border-t border-line/60 bg-ground/92 px-14 text-sm text-muted backdrop-blur">
-        <span><b className="text-ink">A</b> Open</span>
-        <span><b className="text-ink">B</b> Back</span>
-        <span><b className="text-ink">X</b> Favourite</span>
-        <span><b className="text-ink">Y</b> Search</span>
-        <span><b className="text-ink">Start</b> Settings</span>
-      </footer>
+        <Hints kind={kind} actions={hints} />
 
-      <AnimatePresence>
-        {toast && (
-          <motion.div initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }} role="status" className="fixed bottom-20 left-1/2 -translate-x-1/2 rounded-full bg-ink px-6 py-3 text-lg font-semibold text-ground">
-            {toast}
-          </motion.div>
-        )}
-      </AnimatePresence>
+        <AnimatePresence>
+          {toast && (
+            <motion.div initial={{ y: 16 }} animate={{ y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }} role="status" className="fixed bottom-[4.6rem] left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink px-[1.4rem] py-[0.6rem] text-[1.15rem] font-semibold text-ground">
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-      <AnimatePresence>
-        {power && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-            <motion.div initial={{ scale: 0.96 }} animate={{ scale: 1 }} transition={{ duration: 0.18, ease: 'easeOut' }} role="dialog" aria-label="Power" className="w-[420px] rounded-3xl bg-surface p-8">
-              <h2 className="mb-6 text-3xl font-bold">Power</h2>
-              {[
-                ['sleep', 'Sleep', 'The TV turns off too, if it supports HDMI-CEC.'],
-                ['restart', 'Restart', ''],
-                ['shutdown', 'Shut down', ''],
-              ].map(([a, label, hint], i) => (
-                <button
+        <AnimatePresence>
+          {options && (
+            <Dialog label={t('options')}>
+              <p className="mb-[0.2rem] text-[0.95rem] text-muted">{t('options')}</p>
+              <h2 className="mb-[1rem] truncate text-[1.6rem] font-bold">{options.title}</h2>
+              <MenuButton tone="accent" label={t('open')} onClick={() => { const it = options; setOptions(null); open(it); }} />
+              <MenuButton label={favs.includes(options.id) ? t('removeFav') : t('addFav')} onClick={() => { const it = options; setOptions(null); toggleFavorite(it); }} />
+              <MenuButton label={t('hide')} onClick={() => { const it = options; setOptions(null); hide(it); }} />
+              <MenuButton label={t('cancel')} onClick={() => setOptions(null)} />
+            </Dialog>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {power && (
+            <Dialog label={t('power')}>
+              <h2 className="mb-[1rem] text-[1.8rem] font-bold">{t('power')}</h2>
+              {([['sleep', 'sleep', 'sleepHint'], ['restart', 'restart', ''], ['shutdown', 'shutdown', '']] as const).map(([a, label, hint]) => (
+                <MenuButton
                   key={a}
-                  type="button"
-                  data-nav
-                  autoFocus={i === 0}
+                  label={t(label)}
+                  hint={hint ? t(hint) : undefined}
                   onClick={async () => {
                     setPower(false);
-                    const r = await api<{ ok: boolean; message?: string }>('/api/power', { action: a });
-                    say(r.message ?? (r.ok ? `${label}…` : 'That didn’t work.'));
+                    const r = await api<{ ok: boolean; message?: string }>('/api/power', { action: a }).catch(() => ({ ok: false, message: undefined }));
+                    say(r.message ?? (r.ok ? `${t(label)}…` : t('didntWork')));
                   }}
-                  className="mb-3 block w-full rounded-2xl bg-raised px-5 py-4 text-left"
-                >
-                  <span className="text-xl font-semibold">{label}</span>
-                  {hint && <span className="block text-sm text-muted">{hint}</span>}
-                </button>
+                />
               ))}
-              <button type="button" data-nav onClick={() => setPower(false)} className="mt-2 w-full rounded-2xl px-5 py-3 text-muted">Cancel</button>
-            </motion.div>
-          </motion.div>
-        )}
+              <MenuButton label={t('cancel')} onClick={() => setPower(false)} />
+            </Dialog>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>{launching && <Launching item={launching} onDone={doneLaunching} />}</AnimatePresence>
+      </div>
+      <AnimatePresence>
+        {idle && <Idle onWake={wake} />}
       </AnimatePresence>
-    </div>
+    </LangContext.Provider>
   );
 }

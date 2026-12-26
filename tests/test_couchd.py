@@ -17,6 +17,13 @@ os.environ["COUCH_CONFIG_DIR"] = tempfile.mkdtemp()
 
 from couchd import agent, devices, library, server, vdf  # noqa: E402
 
+# Tests never touch a real /dev/uinput, even on a Linux machine that allows it.
+devices.make = lambda name, *a, **kw: devices.FakeDevice(name)
+
+
+def fake_input():
+    return devices.Input()
+
 
 class VdfTests(unittest.TestCase):
     def test_text(self):
@@ -97,16 +104,14 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(len(devices.event_bytes(1, 2, 3)), 24)
 
     def test_typing_uses_shift(self):
-        inp = devices.Input.__new__(devices.Input)
-        inp.keyboard = devices.FakeDevice("kb")
+        inp = fake_input()
         inp.type_text("Hi!")
         codes = [(c, v) for _, c, v in inp.keyboard.recent]
         self.assertEqual(codes[:4], [(42, 1), (35, 1), (35, 0), (42, 0)])  # Shift+H
         self.assertIn((2, 1), codes)  # '!' is Shift+1
 
     def test_pad_messages(self):
-        inp = devices.Input.__new__(devices.Input)
-        inp.pad = devices.FakeDevice("pad")
+        inp = fake_input()
         inp.handle({"t": "btn", "b": "a", "down": True})
         inp.handle({"t": "axis", "a": "lx", "v": -1})
         inp.handle({"t": "axis", "a": "rt", "v": 0.5})
@@ -125,7 +130,7 @@ class DeviceTests(unittest.TestCase):
 
 class HeldInputTests(unittest.TestCase):
     def test_release_lets_go_of_everything_a_phone_held(self):
-        inp = devices.Input.__new__(devices.Input)
+        inp = fake_input()
         sent = []
         inp.pad = type("Pad", (), {"emit": lambda self, evs: sent.extend(evs)})()
         held = {}
@@ -139,6 +144,36 @@ class HeldInputTests(unittest.TestCase):
         self.assertEqual(held, {})
         self.assertTrue(sent and all(value == 0 for (_, _, value) in sent))
         self.assertEqual(len(sent), 2)
+
+
+class PhonePadTests(unittest.TestCase):
+    def test_each_phone_gets_its_own_controller_up_to_four(self):
+        inp = fake_input()
+        slots = [inp.claim(f"phone{i}") for i in range(5)]
+        self.assertEqual(slots, [1, 2, 3, 4, None])
+        inp.handle({"t": "btn", "b": "a", "down": True}, slot=3)
+        self.assertEqual(inp.pads[3].recent, [(1, 0x130, 1)])
+        self.assertNotIn((1, 0x130, 1), inp.pads[1].recent if 1 in inp.pads else [])
+
+    def test_a_dropped_phone_keeps_its_number_for_a_moment_then_frees_it(self):
+        inp = fake_input()
+        self.assertEqual(inp.claim("a"), 1)
+        self.assertEqual(inp.claim("b"), 2)
+        inp.let_go("a", grace=0.2)
+        self.assertEqual(inp.claim("a"), 1)  # came back in time: still player 1
+        inp.let_go("a", grace=0.05)
+        time.sleep(0.2)
+        self.assertEqual(inp.claim("c"), 1)  # gone: the slot is free again
+
+    def test_bad_values_are_ignored(self):
+        inp = fake_input()
+        inp.handle({"t": "axis", "a": "lx", "v": "nan"})
+        inp.handle({"t": "axis", "a": "lx", "v": [1]})
+        inp.handle({"t": "move", "dx": "x", "dy": None})
+        self.assertEqual(inp.mouse.recent, [(2, 0, 0), (2, 1, 0)])
+
+    def test_accents_are_folded_for_the_us_keyboard(self):
+        self.assertEqual(devices.fold("Mañana café"), "Manana cafe")
 
 
 class AgentTests(unittest.TestCase):

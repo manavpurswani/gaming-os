@@ -38,6 +38,7 @@ class Item:
     launch: list = field(default_factory=list)  # argv, never shown to the UI
     note: str = ""
     art_path: str = ""  # local cover file, served by /api/art; never shown to the UI
+    art_style: str = ""  # "" for cover art that fills the tile, "icon" for an app icon shown small
 
     def public(self) -> dict:
         d = asdict(self)
@@ -353,8 +354,22 @@ def flatpak_items() -> list[Item]:
         kind = APP_KINDS.get(app, "app")
         if not kind or app in BROWSERS_FLATPAK:
             continue
-        out.append(Item(f"flatpak:{app}", kind, "flatpak", name, color="#2e3440", launch=["flatpak", "run", app]))
+        it = Item(f"flatpak:{app}", kind, "flatpak", name, color="#2e3440", launch=["flatpak", "run", app])
+        icon = flatpak_icon(app)
+        if icon:
+            it.with_art(icon).art_style = "icon"
+        out.append(it)
     return out
+
+
+def flatpak_icon(app: str) -> Path | None:
+    """The app's own icon from Flatpak's exports (user installs first, then system)."""
+    for base in (HOME / ".local/share/flatpak/exports/share/icons/hicolor", Path("/var/lib/flatpak/exports/share/icons/hicolor")):
+        for size, ext in (("256x256", "png"), ("512x512", "png"), ("scalable", "svg"), ("128x128", "png")):
+            f = base / size / "apps" / f"{app}.{ext}"
+            if f.is_file():
+                return f
+    return None
 
 
 # ---------- Streaming services (in a browser, full screen) ----------

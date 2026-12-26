@@ -3,6 +3,7 @@
  * Four modes: remote (d-pad), gamepad, keyboard and touchpad.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { LangContext, pickLang, useT } from './i18n';
 import { api } from './nav';
 
 type Mode = 'remote' | 'pad' | 'keys' | 'touch';
@@ -14,6 +15,7 @@ function useSocket(token: string | null, onUnauthed: () => void) {
   const ws = useRef<WebSocket | null>(null);
   const [status, setStatus] = useState<'connecting' | 'ready' | 'offline'>('connecting');
   const [inputReady, setInputReady] = useState(true);
+  const [player, setPlayer] = useState<number | null>(null);
   useEffect(() => {
     if (!token) return;
     let stop = false;
@@ -27,7 +29,12 @@ function useSocket(token: string | null, onUnauthed: () => void) {
         if (m.t === 'welcome') {
           if (!m.authed) return onUnauthed();
           setInputReady(m.input);
+          setPlayer(m.player ?? null);
           setStatus('ready');
+        }
+        if (m.t === 'player') {
+          setPlayer(m.n);
+          navigator.vibrate?.([20, 60, 20]);
         }
       };
       s.onclose = () => {
@@ -44,10 +51,11 @@ function useSocket(token: string | null, onUnauthed: () => void) {
   const send: Send = (m) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m));
   };
-  return { send, status, inputReady };
+  return { send, status, inputReady, player };
 }
 
 function Pin({ onToken }: { onToken: (t: string) => void }) {
+  const t = useT();
   const [pin, setPin] = useState('');
   const [err, setErr] = useState('');
   const submit = async (p: string) => {
@@ -56,7 +64,8 @@ function Pin({ onToken }: { onToken: (t: string) => void }) {
       localStorage.setItem('couch-token', r.token);
       onToken(r.token);
     } catch (e) {
-      setErr((e as Error).message);
+      const err = e as Error & { status?: number };
+      setErr(err.status === 403 ? t('rWrongPin') : err.message);
       setPin('');
     }
   };
@@ -70,17 +79,17 @@ function Pin({ onToken }: { onToken: (t: string) => void }) {
   return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-6">
       <h1 className="text-3xl font-extrabold">Couch</h1>
-      <p className="mt-2 text-center text-muted">Enter the PIN shown on the TV, in Settings.</p>
+      <p className="mt-2 text-center text-muted">{t('rEnterPin')}</p>
       <div className="num my-8 flex gap-3 text-4xl font-bold" aria-live="polite">
         {[0, 1, 2, 3, 4, 5].map((i) => (
           <span key={i} className="flex h-14 w-11 items-center justify-center rounded-2xl bg-surface">{pin[i] ? '•' : ''}</span>
         ))}
       </div>
-      <p className="mb-4 h-5 text-sm text-warn">{err}</p>
+      <p className="mb-4 min-h-5 text-center text-sm text-warn" role="alert">{err}</p>
       <div className="grid w-full grid-cols-3 gap-3">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((d, i) =>
           d ? (
-            <button key={i} type="button" onClick={() => (d === '⌫' ? setPin(pin.slice(0, -1)) : press(d))} className="num h-16 rounded-2xl bg-surface text-2xl font-semibold active:scale-[0.97]">
+            <button key={i} type="button" aria-label={d === '⌫' ? t('rDelete') : d} onClick={() => (d === '⌫' ? setPin(pin.slice(0, -1)) : press(d))} className="num h-16 rounded-2xl bg-surface text-2xl font-semibold active:scale-[0.97]">
               {d}
             </button>
           ) : (
@@ -118,24 +127,25 @@ function Hold({ children, down, up, className = '', label }: { children: ReactNo
 }
 
 function RemoteMode({ send }: { send: Send }) {
+  const t = useT();
   const key = (k: string) => () => send({ t: 'key', k });
   const d = 'flex items-center justify-center text-2xl';
   return (
     <div className="flex h-full flex-col items-center justify-center gap-10">
       <div className="relative h-72 w-72 rounded-full bg-surface">
-        <Hold label="Up" down={key('up')} up={() => {}} className={`absolute left-1/2 top-2 h-20 w-24 -translate-x-1/2 bg-transparent ${d}`}>▲</Hold>
-        <Hold label="Down" down={key('down')} up={() => {}} className={`absolute bottom-2 left-1/2 h-20 w-24 -translate-x-1/2 bg-transparent ${d}`}>▼</Hold>
-        <Hold label="Left" down={key('left')} up={() => {}} className={`absolute left-2 top-1/2 h-24 w-20 -translate-y-1/2 bg-transparent ${d}`}>◀</Hold>
-        <Hold label="Right" down={key('right')} up={() => {}} className={`absolute right-2 top-1/2 h-24 w-20 -translate-y-1/2 bg-transparent ${d}`}>▶</Hold>
-        <Hold label="OK" down={key('enter')} up={() => {}} className="absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 bg-raised text-xl">OK</Hold>
+        <Hold label={t('rUp')} down={key('up')} up={() => {}} className={`absolute left-1/2 top-2 h-20 w-24 -translate-x-1/2 bg-transparent ${d}`}>▲</Hold>
+        <Hold label={t('rDown')} down={key('down')} up={() => {}} className={`absolute bottom-2 left-1/2 h-20 w-24 -translate-x-1/2 bg-transparent ${d}`}>▼</Hold>
+        <Hold label={t('rLeft')} down={key('left')} up={() => {}} className={`absolute left-2 top-1/2 h-24 w-20 -translate-y-1/2 bg-transparent ${d}`}>◀</Hold>
+        <Hold label={t('rRight')} down={key('right')} up={() => {}} className={`absolute right-2 top-1/2 h-24 w-20 -translate-y-1/2 bg-transparent ${d}`}>▶</Hold>
+        <Hold label={t('rOk')} down={key('enter')} up={() => {}} className="absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 bg-raised text-xl">OK</Hold>
       </div>
       <div className="grid grid-cols-3 gap-4">
-        <Hold label="Back" down={key('esc')} up={() => {}} className="h-14 w-24 text-base">Back</Hold>
-        <Hold label="Home" down={() => send({ t: 'btn', b: 'guide', down: true })} up={() => send({ t: 'btn', b: 'guide', down: false })} className="h-14 w-24 text-base">Home</Hold>
-        <Hold label="Play or pause" down={key('playpause')} up={() => {}} className="h-14 w-24 text-base">⏯</Hold>
-        <Hold label="Volume down" down={key('volumedown')} up={() => {}} className="h-14 w-24 text-base">Vol −</Hold>
-        <Hold label="Mute" down={key('mute')} up={() => {}} className="h-14 w-24 text-base">Mute</Hold>
-        <Hold label="Volume up" down={key('volumeup')} up={() => {}} className="h-14 w-24 text-base">Vol +</Hold>
+        <Hold label={t('rBack')} down={key('esc')} up={() => {}} className="h-14 w-24 text-base">{t('rBack')}</Hold>
+        <Hold label={t('rHome')} down={() => send({ t: 'btn', b: 'guide', down: true })} up={() => send({ t: 'btn', b: 'guide', down: false })} className="h-14 w-24 text-base">{t('rHome')}</Hold>
+        <Hold label={t('rPlayPause')} down={key('playpause')} up={() => {}} className="h-14 w-24 text-base">⏯</Hold>
+        <Hold label={t('rVolDown')} down={key('volumedown')} up={() => {}} className="h-14 w-24 text-base">Vol −</Hold>
+        <Hold label={t('rMute')} down={key('mute')} up={() => {}} className="h-14 w-24 text-base">{t('rMute')}</Hold>
+        <Hold label={t('rVolUp')} down={key('volumeup')} up={() => {}} className="h-14 w-24 text-base">Vol +</Hold>
       </div>
     </div>
   );
@@ -243,6 +253,7 @@ function PadMode({ send }: { send: Send }) {
 }
 
 function KeysMode({ send }: { send: Send }) {
+  const t = useT();
   const [text, setText] = useState('');
   const key = (k: string, label: string) => (
     <button key={k} type="button" onClick={() => (buzz(), send({ t: 'key', k }))} className="h-12 rounded-xl bg-surface text-sm font-semibold active:bg-raised">
@@ -251,7 +262,7 @@ function KeysMode({ send }: { send: Send }) {
   );
   return (
     <div className="flex h-full flex-col gap-3 p-4">
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Type here, then Send" className="h-40 w-full rounded-2xl bg-surface p-4 text-lg outline-none" aria-label="Text to type on the TV" />
+      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t('rTypeHere')} className="h-40 w-full rounded-2xl bg-surface p-4 text-lg outline-none" aria-label={t('rTextLabel')} />
       <button
         type="button"
         disabled={!text}
@@ -262,7 +273,7 @@ function KeysMode({ send }: { send: Send }) {
         }}
         className="h-14 rounded-2xl bg-accent text-lg font-bold text-accent-ink disabled:opacity-40"
       >
-        Send to TV
+        {t('rSend')}
       </button>
       <div className="grid grid-cols-4 gap-2">
         {key('enter', 'Enter')}
@@ -274,18 +285,19 @@ function KeysMode({ send }: { send: Send }) {
         {key('down', '▼')}
         {key('right', '▶')}
       </div>
-      <p className="text-xs text-muted">Letters, numbers and common symbols type on a US layout. Accents and emoji can't be typed this way yet.</p>
+      <p className="text-sm text-muted">{t('rTypeNote')}</p>
     </div>
   );
 }
 
 function TouchMode({ send }: { send: Send }) {
+  const t = useT();
   const last = useRef<{ x: number; y: number; t: number; moved: number; fingers: number } | null>(null);
   return (
     <div className="flex h-full flex-col gap-3 p-4">
       <div
         role="application"
-        aria-label="Touchpad. Drag to move the pointer, tap to click, two fingers to scroll."
+        aria-label={t('rTouchLabel')}
         className="touch-none flex-1 rounded-3xl bg-surface"
         onTouchStart={(e) => {
           const t = e.touches[0];
@@ -311,14 +323,27 @@ function TouchMode({ send }: { send: Send }) {
         }}
       />
       <div className="grid grid-cols-2 gap-3">
-        <button type="button" onClick={() => send({ t: 'click', b: 'left' })} className="h-14 rounded-2xl bg-surface font-semibold">Left click</button>
-        <button type="button" onClick={() => send({ t: 'click', b: 'right' })} className="h-14 rounded-2xl bg-surface font-semibold">Right click</button>
+        <button type="button" onClick={() => send({ t: 'click', b: 'left' })} className="h-14 rounded-2xl bg-surface font-semibold">{t('rLeftClick')}</button>
+        <button type="button" onClick={() => send({ t: 'click', b: 'right' })} className="h-14 rounded-2xl bg-surface font-semibold">{t('rRightClick')}</button>
       </div>
     </div>
   );
 }
 
 export function Remote() {
+  const lang = pickLang(undefined);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  return (
+    <LangContext.Provider value={lang}>
+      <RemoteApp />
+    </LangContext.Provider>
+  );
+}
+
+function RemoteApp() {
+  const t = useT();
   const [token, setToken] = useState<string | null>(() => {
     try {
       return localStorage.getItem('couch-token');
@@ -327,17 +352,19 @@ export function Remote() {
     }
   });
   const [mode, setMode] = useState<Mode>('remote');
-  const { send, status, inputReady } = useSocket(token, () => {
+  const { send, status, inputReady, player } = useSocket(token, () => {
     localStorage.removeItem('couch-token');
     setToken(null);
   });
   if (!token) return <Pin onToken={setToken} />;
-  const tabs: [Mode, string][] = [['remote', 'Remote'], ['pad', 'Gamepad'], ['keys', 'Keyboard'], ['touch', 'Touchpad']];
+  const tabs: [Mode, string][] = [['remote', t('rRemote')], ['pad', t('rGamepad')], ['keys', t('rKeyboard')], ['touch', t('rTouchpad')]];
   return (
     <div className="flex h-full flex-col" style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="flex h-10 shrink-0 items-center justify-between px-4 text-xs text-muted" aria-live="polite">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 text-sm text-muted" aria-live="polite">
         <span className="font-bold text-ink">Couch</span>
-        <span className={status === 'ready' ? 'text-good' : 'text-warn'}>{status === 'ready' ? (inputReady ? 'Connected' : 'Connected, preview only') : status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}</span>
+        {player && <span className="num rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-accent-ink">{t('rPlayer', { n: player })}</span>}
+        <span className="flex-1" />
+        <span className={status === 'ready' ? 'text-good' : 'text-warn'}>{status === 'ready' ? (inputReady ? t('rConnected') : t('rPreview')) : status === 'connecting' ? `${t('rConnecting')}…` : `${t('rReconnecting')}…`}</span>
       </div>
       <main className="min-h-0 flex-1">
         {mode === 'remote' && <RemoteMode send={send} />}
@@ -345,9 +372,9 @@ export function Remote() {
         {mode === 'keys' && <KeysMode send={send} />}
         {mode === 'touch' && <TouchMode send={send} />}
       </main>
-      <nav className="grid h-16 shrink-0 grid-cols-4 border-t border-line" aria-label="Mode">
+      <nav className="grid h-16 shrink-0 grid-cols-4 border-t border-line" aria-label={t('rMode')}>
         {tabs.map(([m, label]) => (
-          <button key={m} type="button" onClick={() => setMode(m)} aria-current={mode === m} className={`text-sm font-semibold ${mode === m ? 'text-accent' : 'text-muted'}`}>
+          <button key={m} type="button" onClick={() => setMode(m)} aria-current={mode === m ? 'page' : undefined} className={`text-sm font-semibold ${mode === m ? 'text-accent' : 'text-muted'}`}>
             {label}
           </button>
         ))}

@@ -1,0 +1,57 @@
+import { useEffect, useState } from 'react';
+import { useT, type Key } from './i18n';
+import type { PadKind } from './nav';
+
+export type Action = 'open' | 'back' | 'fav' | 'search' | 'options' | 'settings' | 'sections';
+
+/** What each action's button is called on each controller family, by position. */
+const LABELS: Record<PadKind, Record<Action, string>> = {
+  xbox: { open: 'A', back: 'B', fav: 'X', search: 'Y', options: '⧉', settings: '≡', sections: 'LB RB' },
+  playstation: { open: '✕', back: '○', fav: '□', search: '△', options: 'Create', settings: 'Options', sections: 'L1 R1' },
+  nintendo: { open: 'B', back: 'A', fav: 'Y', search: 'X', options: '−', settings: '+', sections: 'L R' },
+  keyboard: { open: 'Enter', back: 'Esc', fav: 'F', search: '/', options: 'O', settings: 'F1', sections: 'PgUp PgDn' },
+};
+
+export function Glyph({ kind, action }: { kind: PadKind; action: Action }) {
+  const label = LABELS[kind][action];
+  const round = label.length === 1;
+  return (
+    <span aria-hidden="true" className={`num inline-flex h-[1.6em] min-w-[1.6em] items-center justify-center rounded-full border-2 border-ink/70 px-[0.35em] text-[0.8em] font-bold leading-none text-ink ${round ? '' : 'rounded-[0.5em]'}`}>
+      {label}
+    </span>
+  );
+}
+
+const HINT_KEY: Record<Action, Key> = { open: 'hintOpen', back: 'hintBack', fav: 'hintFavourite', search: 'hintSearch', options: 'hintOptions', settings: 'hintSettings', sections: 'hintSections' };
+
+export function Hints({ kind, actions }: { kind: PadKind; actions: Action[] }) {
+  const t = useT();
+  return (
+    <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex h-[3.4rem] items-center gap-[1.6rem] border-t border-line/60 bg-ground/95 px-[3.5rem] text-[0.95rem] text-muted">
+      {actions.map((a) => (
+        <span key={a} className="flex items-center gap-[0.5rem]">
+          <Glyph kind={kind} action={a} />
+          <span>{t(HINT_KEY[a])}</span>
+        </span>
+      ))}
+    </footer>
+  );
+}
+
+export function Avatar({ name, color, size = 2 }: { name: string; color: string; size?: number }) {
+  return (
+    <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full font-bold text-black/80" style={{ background: color, width: `${size}rem`, height: `${size}rem`, fontSize: `${size * 0.42}rem` }}>
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+export function Clock({ className = '' }: { className?: string }) {
+  const t = useT();
+  const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 10_000);
+    return () => clearInterval(id);
+  }, []);
+  return <span className={`num ${className}`}>{now.toLocaleTimeString(t.lang === 'es' ? 'es' : undefined, { hour: '2-digit', minute: '2-digit' })}</span>;
+}
