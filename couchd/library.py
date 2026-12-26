@@ -328,6 +328,13 @@ APP_KINDS = {
     "com.spotify.Client": "music",
     "io.github.mimbrero.WhatsAppDesktop": "app",
     "tv.kodi.Kodi": "watch",
+    "rocks.shy.VacuumTube": "watch",  # YouTube's TV interface as an app
+    "org.jellyfin.JellyfinDesktop": "watch",
+    "com.stremio.Stremio": "watch",
+    "net.retrodeck.retrodeck": "game",
+    "org.DolphinEmu.dolphin-emu": "game",
+    "io.github.streetpea.Chiaki4deck": "game",
+    "dev.lizardbyte.app.Sunshine": "",  # a streaming server, nothing to open on the TV
     "tv.plex.PlexHTPC": "watch",
     "com.github.iwalton3.jellyfin-media-player": "watch",
     "com.moonlight_stream.Moonlight": "game",
@@ -359,8 +366,8 @@ SERVICES = {
     "youtube": ("YouTube", "watch", "https://www.youtube.com/tv", "#cc0000"),
     "prime": ("Prime Video", "watch", "https://www.primevideo.com", "#0f79af"),
     "disney": ("Disney+", "watch", "https://www.disneyplus.com", "#113ccf"),
-    "max": ("Max", "watch", "https://play.max.com", "#002be7"),
-    "appletv": ("Apple TV+", "watch", "https://tv.apple.com", "#1d1d1f"),
+    "max": ("HBO Max", "watch", "https://www.hbomax.com", "#002be7"),  # renamed from Max in 2025; play.max.com redirects
+    "appletv": ("Apple TV", "watch", "https://tv.apple.com", "#1d1d1f"),  # Apple TV+ was renamed Apple TV
     "paramount": ("Paramount+", "watch", "https://www.paramountplus.com", "#0064ff"),
     "hulu": ("Hulu", "watch", "https://www.hulu.com", "#1ce783"),
     "crunchyroll": ("Crunchyroll", "watch", "https://www.crunchyroll.com", "#f47521"),
@@ -374,7 +381,7 @@ SERVICES = {
 PROVIDER_IDS = {
     "netflix": "netflix", "netflix basic with ads": "netflix", "amazon prime video": "prime", "amazon prime video with ads": "prime",
     "disney plus": "disney", "max": "max", "hbo max": "max", "youtube": "youtube", "youtube premium": "youtube", "apple tv plus": "appletv",
-    "apple tv+": "appletv", "paramount plus": "paramount", "paramount+": "paramount", "hulu": "hulu", "crunchyroll": "crunchyroll", "plex": "plex", "twitch": "twitch",
+    "apple tv+": "appletv", "apple tv": "appletv", "paramount plus": "paramount", "paramount+": "paramount", "hulu": "hulu", "crunchyroll": "crunchyroll", "plex": "plex", "twitch": "twitch",
 }
 
 BROWSERS_FLATPAK = ["com.google.Chrome", "org.chromium.Chromium", "com.microsoft.Edge", "com.brave.Browser", "org.mozilla.firefox"]

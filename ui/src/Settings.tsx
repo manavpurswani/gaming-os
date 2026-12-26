@@ -4,7 +4,7 @@ import type { State } from './App';
 import { api } from './nav';
 
 const SERVICES: [string, string][] = [
-  ['netflix', 'Netflix'], ['youtube', 'YouTube'], ['prime', 'Prime Video'], ['disney', 'Disney+'], ['max', 'Max'], ['appletv', 'Apple TV+'],
+  ['netflix', 'Netflix'], ['youtube', 'YouTube'], ['prime', 'Prime Video'], ['disney', 'Disney+'], ['max', 'HBO Max'], ['appletv', 'Apple TV'],
   ['paramount', 'Paramount+'], ['hulu', 'Hulu'], ['crunchyroll', 'Crunchyroll'], ['twitch', 'Twitch'], ['plex', 'Plex'], ['spotify', 'Spotify'], ['ytmusic', 'YouTube Music'],
 ];
 const REGIONS = ['AR', 'AU', 'BR', 'CA', 'CL', 'CO', 'DE', 'ES', 'FR', 'GB', 'IE', 'IN', 'IT', 'JP', 'KR', 'MX', 'NL', 'NZ', 'PE', 'PT', 'SE', 'US', 'UY'];
