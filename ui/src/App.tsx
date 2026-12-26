@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, Clock, Hints, type Action } from './Bits';
 import { LangContext, pickLang, translate, type Key, type Lang } from './i18n';
 import { api, focusEl, useNav, type PadKind } from './nav';
-import { Dialog, Idle, Launching, MenuButton } from './Overlays';
+import { Dialog, Idle, Launching, MenuButton, PinPad } from './Overlays';
 import { Search } from './Search';
 import { Settings } from './Settings';
 import { Tile, type Item } from './Tile';
@@ -14,13 +14,15 @@ export interface Profile {
   name: string;
   color: string;
   favorites: string[];
+  kid?: boolean;
+  allowed?: string[];
 }
 export interface State {
   version: string;
   demo: boolean;
   settings: {
     region: string; services: string[]; browser: string; cec: boolean; tmdb_key_set: boolean; profiles: Profile[]; port: number;
-    language: string; text_size: number; button_labels: string; idle_minutes: number; hidden: string[];
+    language: string; text_size: number; button_labels: string; idle_minutes: number; hidden: string[]; parent_pin_set: boolean;
   };
   input: boolean;
   cec: string | null;
@@ -106,6 +108,7 @@ function ProfilePicker({ profiles, onPick, t }: { profiles: Profile[]; onPick: (
           <button key={p.id} type="button" data-nav {...(i === 0 ? { 'data-nav-default': true } : {})} onClick={() => onPick(p.id)} className="tile flex w-[10rem] flex-col items-center gap-[0.9rem] rounded-[1.4rem] p-[1.2rem]">
             <Avatar name={p.name} color={p.color} size={7} />
             <span className="max-w-full truncate text-[1.4rem] font-semibold">{p.name}</span>
+            {p.kid && <span className="-mt-[0.6rem] text-[1rem] text-muted">{t('kidBadge')}</span>}
           </button>
         ))}
       </div>
@@ -126,7 +129,9 @@ export function TV() {
   const [lib, setLib] = useState<Library | null>(null);
   const [offline, setOffline] = useState(false);
   const [view, setView] = useState<View>('home');
-  const [profile, setProfile] = useState<string | null>(() => sessionStorage.getItem('couch-profile'));
+  // A kid profile stays on across restarts (localStorage); others last until Couch closes.
+  const [profile, setProfile] = useState<string | null>(() => localStorage.getItem('couch-kid') ?? sessionStorage.getItem('couch-profile'));
+  const [askParent, setAskParent] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [power, setPower] = useState(false);
   const [options, setOptions] = useState<Item | null>(null);
@@ -226,7 +231,9 @@ export function TV() {
   const me = profiles.find((p) => p.id === profile) ?? profiles[0];
   const favs = lib?.favorites ?? [];
   const hidden = state?.settings.hidden ?? [];
-  const items = useMemo(() => (lib?.items ?? []).filter((i) => !hidden.includes(i.id)), [lib, hidden]);
+  const kid = !!me?.kid;
+  const allowed = me?.allowed;
+  const items = useMemo(() => (lib?.items ?? []).filter((i) => !hidden.includes(i.id) && (!kid || (allowed ?? []).includes(i.id))), [lib, hidden, kid, allowed]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   useEffect(() => {
     const onFocus = (e: FocusEvent) => {
@@ -244,7 +251,8 @@ export function TV() {
       if (r.ok) setLaunching(i);
       else say(r.message ?? t('couldNotOpen', { title: i.title }));
     } catch (e) {
-      say((e as Error).message || t('couldNotOpen', { title: i.title }));
+      const code = (e as { data?: { code?: string } }).data?.code;
+      say(code === 'kid_blocked' ? t('kidBlocked') : (e as Error).message || t('couldNotOpen', { title: i.title }));
     }
     api<Library>(`/api/library?profile=${me?.id ?? ''}`).then(setLib).catch(() => {});
   };
@@ -273,16 +281,24 @@ export function TV() {
     (document.activeElement as HTMLElement | null)?.blur();
   };
 
-  const dialogOpen = power || !!options || !!launching;
+  // Leaving a kid profile (to another profile or to Settings) needs the parent PIN.
+  const switchProfile = () => {
+    if (kid) return setAskParent(true);
+    sessionStorage.removeItem('couch-profile');
+    setProfile(null);
+  };
+  const views = kid ? VIEWS.filter((v) => v !== 'settings') : VIEWS;
+  const dialogOpen = power || !!options || !!launching || askParent;
   useNav({
     back: () => {
+      if (askParent) return setAskParent(false);
       if (launching) return setLaunching(null);
       if (options) return setOptions(null);
       if (power) return setPower(false);
       if (view !== 'home') go('home');
     },
     search: () => !dialogOpen && go('search'),
-    menu: () => !dialogOpen && go('settings'),
+    menu: () => !dialogOpen && (kid ? setAskParent(true) : go('settings')),
     favorite: () => !dialogOpen && toggleFavorite(),
     options: () => {
       if (dialogOpen) return;
@@ -291,7 +307,7 @@ export function TV() {
     },
     section: (d) => {
       if (dialogOpen) return;
-      go(VIEWS[(VIEWS.indexOf(view) + d + VIEWS.length) % VIEWS.length]);
+      go(views[(views.indexOf(view) + d + views.length) % views.length]);
     },
     activity: () => {
       lastInput.current = Date.now();
@@ -324,7 +340,7 @@ export function TV() {
   const music = items.filter((i) => i.kind === 'music');
   const apps = items.filter((i) => i.kind === 'app');
   const favorites = favs.map((f) => items.find((i) => i.id === f)).filter((i): i is Item => !!i);
-  const recent = (lib?.recent ?? []).filter((i) => !hidden.includes(i.id));
+  const recent = (lib?.recent ?? []).filter((i) => items.some((x) => x.id === i.id));
   const sources = [...new Set(games.map((g) => g.source))];
 
   const kind: PadKind = state?.settings.button_labels && state.settings.button_labels !== 'auto' ? (state.settings.button_labels as PadKind) : seenPad;
@@ -347,7 +363,10 @@ export function TV() {
           profiles={profiles}
           onPick={(id) => {
             sessionStorage.setItem('couch-profile', id);
+            if (profiles.find((p) => p.id === id)?.kid) localStorage.setItem('couch-kid', id);
+            else localStorage.removeItem('couch-kid');
             setProfile(id);
+            setView('home');
           }}
         />
         <Hints kind={kind} actions={['open']} />
@@ -355,8 +374,8 @@ export function TV() {
     );
   }
 
-  const tabs: [View, Key][] = [['home', 'home'], ['games', 'games'], ['watch', 'watch'], ['search', 'search'], ['settings', 'settings']];
-  const hints: Action[] = view === 'settings' || view === 'search' ? ['open', 'back', 'sections'] : ['open', 'back', 'fav', 'options', 'search', 'settings'];
+  const tabs = ([['home', 'home'], ['games', 'games'], ['watch', 'watch'], ['search', 'search'], ['settings', 'settings']] as [View, Key][]).filter(([v]) => views.includes(v));
+  const hints: Action[] = view === 'settings' || view === 'search' ? ['open', 'back', 'sections'] : ['open', 'back', 'fav', 'options', 'search', ...(kid ? [] : (['settings'] as Action[]))];
   const noGames = lib && !games.length;
 
   return (
@@ -385,10 +404,7 @@ export function TV() {
             <button
               type="button"
               data-nav
-              onClick={() => {
-                sessionStorage.removeItem('couch-profile');
-                setProfile(null);
-              }}
+              onClick={switchProfile}
               aria-label={t('switchProfile', { name: me.name })}
               className="rounded-full"
             >
@@ -417,7 +433,7 @@ export function TV() {
               <Row id="watch" title={t('rowWatch')} items={watch} onOpen={open} favs={favs} size={noGames ? 'lg' : 'md'} />
               <Row id="music" title={t('rowMusic')} items={music} onOpen={open} favs={favs} />
               <Row id="apps" title={t('rowApps')} items={apps} onOpen={open} favs={favs} />
-              {!items.length && <p className="max-w-[44rem] px-[3.5rem] text-[1.4rem] leading-snug text-muted">{t('emptyLibrary')}</p>}
+              {!items.length && <p className="max-w-[44rem] px-[3.5rem] text-[1.4rem] leading-snug text-muted">{t(kid ? 'kidEmpty' : 'emptyLibrary')}</p>}
             </>
           )}
           {lib && view === 'games' && (
@@ -432,7 +448,7 @@ export function TV() {
               <div data-row="grid" className="grid grid-cols-[repeat(auto-fill,8.5rem)] gap-[1.2rem] py-[0.4rem]">
                 {games.filter((g) => filter === 'all' || g.source === filter).map((g) => <Tile key={g.id} item={g} onOpen={open} fav={favs.includes(g.id)} />)}
               </div>
-              {!games.length && <p className="text-[1.3rem] text-muted">{t('emptyLibrary')}</p>}
+              {!games.length && <p className="text-[1.3rem] text-muted">{t(kid ? 'kidEmpty' : 'emptyLibrary')}</p>}
             </div>
           )}
           {lib && view === 'watch' && (
@@ -443,8 +459,8 @@ export function TV() {
               <p className="max-w-[48rem] px-[3.5rem] text-[1rem] text-muted">{t('streamingNote')}</p>
             </>
           )}
-          {view === 'search' && <Search items={items} onOpen={open} query={query} setQuery={setQuery} />}
-          {view === 'settings' && state && <Settings state={state} reload={load} say={say} />}
+          {view === 'search' && <Search items={items} onOpen={open} query={query} setQuery={setQuery} kid={kid} />}
+          {view === 'settings' && state && !kid && <Settings state={state} reload={load} say={say} />}
         </main>
 
         <Hints kind={kind} actions={hints} />
@@ -464,11 +480,31 @@ export function TV() {
               <h2 className="mb-[1rem] truncate text-[1.6rem] font-bold">{options.title}</h2>
               <MenuButton tone="accent" label={t('open')} onClick={() => { const it = options; setOptions(null); open(it); }} />
               <MenuButton label={favs.includes(options.id) ? t('removeFav') : t('addFav')} onClick={() => { const it = options; setOptions(null); toggleFavorite(it); }} />
-              <MenuButton label={t('hide')} onClick={() => { const it = options; setOptions(null); hide(it); }} />
+              {!kid && <MenuButton label={t('hide')} onClick={() => { const it = options; setOptions(null); hide(it); }} />}
               <MenuButton label={t('cancel')} onClick={() => setOptions(null)} />
             </Dialog>
           )}
         </AnimatePresence>
+
+        {askParent && (
+          <PinPad
+            title={t('parentPinEnter')}
+            onCancel={() => setAskParent(false)}
+            onSubmit={async (pin) => {
+              try {
+                await api('/api/parent', { action: 'check', pin });
+              } catch (e) {
+                return (e as { data?: { code?: string } }).data?.code === 'locked' ? t('parentPinLocked') : t('parentPinWrong');
+              }
+              setAskParent(false);
+              localStorage.removeItem('couch-kid');
+              sessionStorage.removeItem('couch-profile');
+              setProfile(null);
+              setView('home');
+              return null;
+            }}
+          />
+        )}
 
         <AnimatePresence>
           {power && (

@@ -2,13 +2,15 @@ import { expect, type APIRequestContext, type Browser, type Page } from '@playwr
 
 export const TV = { width: 1920, height: 1080 };
 export const PHONE = { width: 390, height: 844 };
+/** The parent PIN the kid-profile test sets (the simulated box starts with none). */
+export const PARENT_PIN = '2468';
 
 /** Settings back to defaults and profiles back to one, so tests don't leak into each other. */
 export async function reset(request: APIRequestContext) {
   // A new PIN also forgets controller numbers kept for phones from the last test.
   await request.post('/api/settings', { data: { language: 'en', text_size: 1, button_labels: 'auto', idle_minutes: 10, hidden: [], new_pin: true } });
   const st = await (await request.get('/api/state')).json();
-  for (const p of st.settings.profiles.slice(1)) await request.post('/api/profiles', { data: { action: 'delete', id: p.id } });
+  for (const p of st.settings.profiles.slice(1)) await request.post('/api/profiles', { data: { action: 'delete', id: p.id, parent: PARENT_PIN } });
   const first = st.settings.profiles[0];
   for (const f of first.favorites ?? []) await request.post('/api/profiles', { data: { action: 'favorite', id: first.id, item: f } });
 }

@@ -29,6 +29,7 @@ DEFAULTS = {
     "button_labels": "auto",  # auto | xbox | playstation | nintendo | keyboard
     "idle_minutes": 10,  # dim the TV after this long without input; 0 = never
     "hidden": [],  # item ids hidden from every row
+    "parent_pin": "",  # 4 digits; needed to leave a kid profile or change what it shows
     "profiles": [{"id": "p1", "name": "Player 1", "color": PROFILE_COLORS[0], "favorites": []}],
 }
 
@@ -61,8 +62,9 @@ def save(cfg: dict) -> None:
 
 def public(cfg: dict) -> dict:
     """Settings safe to send to the UI: the TMDB key is reduced to set/unset."""
-    out = {k: v for k, v in cfg.items() if k not in ("tmdb_key", "pin", "tokens")}
+    out = {k: v for k, v in cfg.items() if k not in ("tmdb_key", "pin", "tokens", "parent_pin")}
     out["tmdb_key_set"] = bool(cfg.get("tmdb_key"))
+    out["parent_pin_set"] = bool(cfg.get("parent_pin"))
     return out
 
 

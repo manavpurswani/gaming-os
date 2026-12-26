@@ -29,7 +29,7 @@ const en = {
   // Power
   power: 'Power', sleep: 'Sleep', sleepHint: 'The TV turns off too, if it supports HDMI-CEC.', restart: 'Restart', shutdown: 'Shut down', didntWork: 'That didn’t work.',
   // Profiles
-  whoIsPlaying: 'Who’s playing?', switchProfile: 'Profile: {name}. Switch profile', kid: 'Kid',
+  whoIsPlaying: 'Who’s playing?', switchProfile: 'Profile: {name}. Switch profile',
   // Search
   searchPlaceholder: 'A game, a film, a show', searchIntro: 'Search your games and apps, and find where to watch any film or show.',
   inLibrary: 'In your library', notOwned: 'Nothing in your library matches “{q}”.', searching: 'Searching',
@@ -66,6 +66,14 @@ const en = {
   rTouchLabel: 'Touchpad. Drag to move the pointer, tap to click, two fingers to scroll.',
   rUp: 'Up', rDown: 'Down', rLeft: 'Left', rRight: 'Right', rOk: 'OK', rBack: 'Back', rHome: 'Home', rPlayPause: 'Play or pause', rVolDown: 'Volume down', rVolUp: 'Volume up', rMute: 'Mute',
   rDelete: 'Delete', rWrongPin: 'That PIN doesn’t match the one on the TV.',
+  // Kid profiles
+  kidProfile: 'Kid profile', kidBadge: 'Kid', kidChoose: 'Choose what {name} can open', kidChosen: '{n} chosen',
+  kidHelp: 'A kid profile shows only what you choose, and leaving it needs the parent PIN. It isn’t a lock: Steam and the desktop are still on this PC. For real limits on games and playtime, use Steam Families in Steam’s settings.',
+  kidEmpty: 'Nothing here yet. A grown-up can choose games for this profile in Settings.',
+  kidBlocked: 'This profile can’t open that. A grown-up can add it in Settings.',
+  parentPinNew: 'Choose a 4-digit parent PIN', parentPinAgain: 'Enter the same PIN again', parentPinEnter: 'Enter the parent PIN',
+  parentPinWrong: 'That isn’t the parent PIN.', parentPinLocked: 'Too many tries. Wait a minute, then try again.', parentPinMismatch: 'Those didn’t match. Start again.',
+  parentPinChange: 'Change parent PIN', parentPinSet: 'Parent PIN saved.', pinDigits: '{n} of 4 digits entered',
 };
 
 export type Key = keyof typeof en;
@@ -86,7 +94,7 @@ const es: Record<Key, string> = {
   phoneConnected: 'Teléfono conectado', serverDown: 'No se pudo conectar con Couch. Puede que aún se esté iniciando.',
   options: 'Opciones', open: 'Abrir', addFav: 'Añadir a favoritos', removeFav: 'Quitar de favoritos', hide: 'Ocultar en Couch', cancel: 'Cancelar',
   power: 'Encendido', sleep: 'Suspender', sleepHint: 'El televisor también se apaga, si admite HDMI-CEC.', restart: 'Reiniciar', shutdown: 'Apagar', didntWork: 'No funcionó.',
-  whoIsPlaying: '¿Quién juega?', switchProfile: 'Perfil: {name}. Cambiar de perfil', kid: 'Infantil',
+  whoIsPlaying: '¿Quién juega?', switchProfile: 'Perfil: {name}. Cambiar de perfil',
   searchPlaceholder: 'Un juego, una película, una serie', searchIntro: 'Busca entre tus juegos y apps, y descubre dónde ver cualquier película o serie.',
   inLibrary: 'En tu biblioteca', notOwned: 'Nada en tu biblioteca coincide con «{q}».', searching: 'Buscando',
   whereToWatch: 'Dónde verlo', addTmdb: 'Añade una clave gratuita de TMDB en Ajustes para ver cuál de tus servicios tiene «{q}».',
@@ -119,6 +127,13 @@ const es: Record<Key, string> = {
   rTouchLabel: 'Panel táctil. Arrastra para mover el puntero, toca para hacer clic, dos dedos para desplazarte.',
   rUp: 'Arriba', rDown: 'Abajo', rLeft: 'Izquierda', rRight: 'Derecha', rOk: 'OK', rBack: 'Atrás', rHome: 'Inicio', rPlayPause: 'Reproducir o pausar', rVolDown: 'Bajar volumen', rVolUp: 'Subir volumen', rMute: 'Silenciar',
   rDelete: 'Borrar', rWrongPin: 'Ese PIN no coincide con el del televisor.',
+  kidProfile: 'Perfil infantil', kidBadge: 'Infantil', kidChoose: 'Elige lo que {name} puede abrir', kidChosen: '{n} elegidos',
+  kidHelp: 'Un perfil infantil muestra solo lo que eliges, y para salir de él hace falta el PIN parental. No es un candado: Steam y el escritorio siguen en este PC. Para límites reales de juegos y tiempo de juego, usa Familias de Steam en los ajustes de Steam.',
+  kidEmpty: 'Aquí aún no hay nada. Una persona adulta puede elegir juegos para este perfil en Ajustes.',
+  kidBlocked: 'Este perfil no puede abrir eso. Una persona adulta puede añadirlo en Ajustes.',
+  parentPinNew: 'Elige un PIN parental de 4 cifras', parentPinAgain: 'Escribe el mismo PIN otra vez', parentPinEnter: 'Escribe el PIN parental',
+  parentPinWrong: 'Ese no es el PIN parental.', parentPinLocked: 'Demasiados intentos. Espera un minuto y vuelve a intentarlo.', parentPinMismatch: 'No coinciden. Empieza de nuevo.',
+  parentPinChange: 'Cambiar PIN parental', parentPinSet: 'PIN parental guardado.', pinDigits: '{n} de 4 cifras escritas',
 };
 
 export type Lang = 'en' | 'es';

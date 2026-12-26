@@ -379,6 +379,37 @@ class ServerTests(unittest.TestCase):
         self.req("/api/launch", {"id": "steam:3900030"})
         self.assertEqual(self.req("/api/library")["recent"][0]["id"], "steam:3900030")
 
+    def test_kid_profile_opens_only_what_a_grown_up_allowed(self):
+        def err(path, body):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.req(path, body)
+            return cm.exception.code, json.loads(cm.exception.read())
+
+        kid = self.req("/api/profiles", {"action": "add", "name": "Kid"})["profiles"][-1]["id"]
+        # No parent PIN yet: kid settings are refused.
+        self.assertEqual(err("/api/profiles", {"action": "kid", "id": kid, "on": True})[0], 400)
+        self.assertEqual(err("/api/parent", {"action": "set", "pin": "12a4"})[0], 400)
+        self.req("/api/parent", {"action": "set", "pin": "4321"})
+        st = self.req("/api/state")["settings"]
+        self.assertTrue(st["parent_pin_set"])
+        self.assertNotIn("parent_pin", st)  # never sent to the UI
+        self.assertEqual(err("/api/profiles", {"action": "kid", "id": kid, "on": True, "parent": "0000"})[0], 403)
+        self.req("/api/profiles", {"action": "kid", "id": kid, "on": True, "parent": "4321"})
+        self.req("/api/profiles", {"action": "allow", "id": kid, "items": ["steam:3900050"], "parent": "4321"})
+        code, body = err("/api/launch", {"id": "steam:3900010", "profile": kid})
+        self.assertEqual(code, 403)
+        self.assertIn("grown-up", body["message"])
+        self.assertTrue(self.req("/api/launch", {"id": "steam:3900050", "profile": kid})["ok"])
+        # Changing the PIN needs the old one; guessing locks it.
+        self.assertEqual(err("/api/parent", {"action": "set", "pin": "1111", "current": "0000"})[0], 403)
+        for _ in range(4):
+            err("/api/parent", {"action": "check", "pin": "9999"})
+        self.assertEqual(err("/api/parent", {"action": "check", "pin": "4321"})[1]["code"], "locked")
+        server.APP.parent_locked_until = 0
+        self.assertTrue(self.req("/api/parent", {"action": "check", "pin": "4321"})["ok"])
+        self.req("/api/profiles", {"action": "delete", "id": kid, "parent": "4321"})
+        server.APP.cfg["parent_pin"] = ""
+
     def test_art_is_served_only_for_known_items(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=steam%3A3900010", timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/jpeg")

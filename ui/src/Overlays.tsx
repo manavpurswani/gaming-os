@@ -4,33 +4,82 @@ import { Clock } from './Bits';
 import { useT } from './i18n';
 import type { Item } from './Tile';
 
-const enter = { duration: 0.18, ease: 'easeOut' } as const;
-
 /** A dialog that keeps controller focus inside it (data-trap) and puts focus on its first button. */
 export function Dialog({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion();
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>('[data-nav]')?.focus();
     return () => prev?.focus?.({ preventScroll: true });
   }, []);
   return (
-    <motion.div initial={{ opacity: reduce ? 1 : 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }} className="fixed inset-0 z-40 flex items-center justify-center bg-black/70">
-      <motion.div
-        ref={box}
-        data-trap
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        initial={{ scale: reduce ? 1 : 0.97 }}
-        animate={{ scale: 1 }}
-        transition={enter}
-        className={`${wide ? 'w-[30rem]' : 'w-[24rem]'} rounded-[1.4rem] bg-surface p-[1.6rem]`}
-      >
+    // No open or close animation: dialogs come from a button press, and they should feel instant.
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70">
+      <div ref={box} data-trap role="dialog" aria-modal="true" aria-label={label} className={`${wide ? 'w-[44rem]' : 'w-[24rem]'} max-h-[85vh] overflow-y-auto rounded-[1.4rem] bg-surface p-[1.6rem]`}>
         {children}
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A 4-digit PIN pad that works with a controller (a 3x4 grid of buttons) or number keys.
+ * onSubmit gets the digits and returns an error to show, or null when done.
+ */
+export function PinPad({ title, onSubmit, onCancel }: { title: string; onSubmit: (pin: string) => Promise<string | null>; onCancel: () => void }) {
+  const t = useT();
+  const [pin, setPin] = useState('');
+  const [err, setErr] = useState('');
+  const busy = useRef(false);
+  const add = async (d: string) => {
+    if (busy.current) return;
+    const next = (pin + d).slice(0, 4);
+    setPin(next);
+    if (next.length < 4) return;
+    busy.current = true;
+    const e = await onSubmit(next);
+    busy.current = false;
+    if (e) {
+      setErr(e);
+      setPin('');
+    }
+  };
+  const addRef = useRef(add);
+  addRef.current = add;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        addRef.current(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPin((p) => p.slice(0, -1));
+      }
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }, []);
+  const key = 'h-[3.6rem] rounded-[0.9rem] bg-raised text-[1.6rem] font-semibold num';
+  return (
+    <Dialog label={title}>
+      <h2 className="mb-[0.9rem] text-[1.5rem] font-bold">{title}</h2>
+      <div className="mb-[0.5rem] flex justify-center gap-[0.8rem]" role="img" aria-label={t('pinDigits', { n: pin.length })}>
+        {[0, 1, 2, 3].map((i) => (
+          <span key={i} className={`h-[1rem] w-[1rem] rounded-full ${i < pin.length ? 'bg-ink' : 'border-2 border-muted'}`} />
+        ))}
+      </div>
+      <p className="mb-[0.7rem] min-h-[1.5rem] text-center text-[1.05rem] text-warn" role="alert">{err}</p>
+      <div className="grid grid-cols-3 gap-[0.5rem]">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+          <button key={d} type="button" data-nav className={key} onClick={() => add(d)}>{d}</button>
+        ))}
+        <button type="button" data-nav className="rounded-[0.9rem] bg-raised text-[1.05rem] font-semibold" onClick={onCancel}>{t('cancel')}</button>
+        <button type="button" data-nav className={key} onClick={() => add('0')}>0</button>
+        <button type="button" data-nav className="rounded-[0.9rem] bg-raised text-[1.05rem] font-semibold" onClick={() => setPin(pin.slice(0, -1))} aria-label={t('rDelete')}>⌫</button>
+      </div>
+    </Dialog>
   );
 }
 

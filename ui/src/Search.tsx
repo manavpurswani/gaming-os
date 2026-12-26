@@ -9,7 +9,7 @@ interface Offer { provider: string; kind: string; service: string | null; on_thi
 interface WatchResult { title: string; year: string; type: string; poster: string; offers: Offer[] }
 interface WatchReply { configured: boolean; results?: WatchResult[]; error?: string; fallback?: string; region?: string }
 
-export function Search({ items, onOpen, query, setQuery }: { items: Item[]; onOpen: (i: Item) => void; query: string; setQuery: (f: (q: string) => string) => void }) {
+export function Search({ items, onOpen, query, setQuery, kid = false }: { items: Item[]; onOpen: (i: Item) => void; query: string; setQuery: (f: (q: string) => string) => void; kid?: boolean }) {
   const t = useT();
   const q = query;
   const [owned, setOwned] = useState<Item[]>([]);
@@ -30,10 +30,11 @@ export function Search({ items, onOpen, query, setQuery }: { items: Item[]; onOp
     const id = setTimeout(async () => {
       const [o, w] = await Promise.all([
         api<{ owned: Item[] }>(`/api/search?q=${encodeURIComponent(q)}`).catch(() => ({ owned: [] })),
-        api<WatchReply>(`/api/watch?q=${encodeURIComponent(q)}`).catch(() => null),
+        kid ? Promise.resolve(null) : api<WatchReply>(`/api/watch?q=${encodeURIComponent(q)}`).catch(() => null),
       ]);
       if (!live) return;
-      setOwned(o.owned);
+      // Only what this screen may show: hidden things and, on a kid profile, anything not chosen stay out.
+      setOwned(o.owned.filter((i) => items.some((x) => x.id === i.id)));
       setWatch(w);
       setBusy(false);
     }, 350);
@@ -41,7 +42,7 @@ export function Search({ items, onOpen, query, setQuery }: { items: Item[]; onOp
       live = false;
       clearTimeout(id);
     };
-  }, [q]);
+  }, [q, items, kid]);
   const service = (sid: string | null) => items.find((i) => i.id === `service:${sid}`);
   const key = 'h-[2.6rem] rounded-[0.7rem] bg-surface text-[1.1rem] font-semibold';
   return (

@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Dialog, PinPad } from './Overlays';
 import type { State } from './App';
 import { useT } from './i18n';
 import { api } from './nav';
@@ -46,6 +47,61 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
   const [update, setUpdate] = useState<{ available: boolean; reason?: string; current?: string; latest?: string; changes?: string[] } | null>(null);
   const [newName, setNewName] = useState('');
   const [items, setItems] = useState<{ id: string; title: string }[]>([]);
+  // Parent PIN: asked once per visit to Settings, then remembered until you leave.
+  const parent = useRef('');
+  const [pinStep, setPinStep] = useState<null | { kind: 'check' | 'new' | 'again'; first?: string; then: (pin: string) => void }>(null);
+  const [choosing, setChoosing] = useState<null | { id: string; name: string; picked: string[] }>(null);
+  const [all, setAll] = useState<{ id: string; title: string; kind: string }[]>([]);
+  const withParent = (then: (pin: string) => void) => {
+    if (parent.current) return then(parent.current);
+    setPinStep({ kind: state.settings.parent_pin_set ? 'check' : 'new', then });
+  };
+  const pinSubmit = async (pin: string): Promise<string | null> => {
+    const step = pinStep!;
+    const code = (e: unknown) => ((e as { data?: { code?: string } }).data?.code === 'locked' ? t('parentPinLocked') : t('parentPinWrong'));
+    if (step.kind === 'new') {
+      setPinStep({ ...step, kind: 'again', first: pin });
+      return null;
+    }
+    if (step.kind === 'again') {
+      if (pin !== step.first) {
+        setPinStep({ ...step, kind: 'new', first: undefined });
+        return t('parentPinMismatch');
+      }
+      try {
+        await api('/api/parent', { action: 'set', pin, current: parent.current || undefined });
+      } catch (e) {
+        return code(e);
+      }
+      say(t('parentPinSet'));
+      await reload();
+    } else {
+      try {
+        await api('/api/parent', { action: 'check', pin });
+      } catch (e) {
+        return code(e);
+      }
+    }
+    parent.current = pin;
+    setPinStep(null);
+    step.then(pin);
+    return null;
+  };
+  const kidOp = async (body: Record<string, unknown>) => {
+    try {
+      await api('/api/profiles', { ...body, parent: parent.current });
+    } catch {
+      parent.current = '';
+      say(t('didntWork'));
+    }
+    await reload();
+  };
+  const openChooser = (p: { id: string; name: string; allowed?: string[] }) =>
+    withParent(async () => {
+      const l = await api<{ items: { id: string; title: string; kind: string }[] }>('/api/library').catch(() => ({ items: [] }));
+      setAll(l.items);
+      setChoosing({ id: p.id, name: p.name, picked: p.allowed ?? [] });
+    });
   useEffect(() => {
     QRCode.toDataURL(state.remote_url, { margin: 1, width: 240, color: { dark: '#0b0d12', light: '#ffffff' } }).then(setQr);
   }, [state.remote_url]);
@@ -125,12 +181,22 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
       <Section title={t('sProfiles')}>
         <div className="space-y-[0.4rem]">
           {s.profiles.map((p) => (
-            <div key={p.id} className="flex items-center gap-[0.7rem] rounded-[0.8rem] bg-raised px-[0.8rem] py-[0.4rem]">
-              <span className="h-[1.6rem] w-[1.6rem] rounded-full" style={{ background: p.color }} aria-hidden="true" />
-              <span className="flex-1 truncate text-[1.1rem]">{p.name}</span>
-              {s.profiles.length > 1 && (
-                <button type="button" data-nav className="rounded-[0.6rem] px-[0.7rem] py-[0.2rem] text-[1rem] text-muted" aria-label={`${t('remove')} ${p.name}`} onClick={async () => { await api('/api/profiles', { action: 'delete', id: p.id }); await reload(); }}>
-                  {t('remove')}
+            <div key={p.id} className="rounded-[0.8rem] bg-raised px-[0.8rem] py-[0.4rem]">
+              <div className="flex items-center gap-[0.7rem]">
+                <span className="h-[1.6rem] w-[1.6rem] shrink-0 rounded-full" style={{ background: p.color }} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-[1.1rem]">{p.name}</span>
+                <button type="button" role="switch" aria-checked={!!p.kid} data-nav className={`${chip(!!p.kid)} shrink-0`} aria-label={`${t('kidProfile')}: ${p.name}`} onClick={() => withParent(() => kidOp({ action: 'kid', id: p.id, on: !p.kid }))}>
+                  {t('kidProfile')}
+                </button>
+                {s.profiles.length > 1 && (
+                  <button type="button" data-nav className="shrink-0 rounded-[0.6rem] px-[0.7rem] py-[0.2rem] text-[1rem] text-muted" aria-label={`${t('remove')} ${p.name}`} onClick={() => (p.kid ? withParent(() => kidOp({ action: 'delete', id: p.id })) : api('/api/profiles', { action: 'delete', id: p.id }).then(reload))}>
+                    {t('remove')}
+                  </button>
+                )}
+              </div>
+              {p.kid && (
+                <button type="button" data-nav className="mb-[0.2rem] ml-[2.3rem] mt-[0.3rem] rounded-[0.6rem] bg-surface px-[0.8rem] py-[0.3rem] text-[1rem]" onClick={() => openChooser(p)}>
+                  {t('kidChoose', { name: p.name })} <span className="text-muted">({t('kidChosen', { n: (p.allowed ?? []).length })})</span>
                 </button>
               )}
             </div>
@@ -143,6 +209,41 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
           </button>
         </div>
         <p className="mt-[0.6rem] text-[0.95rem] text-muted">{t('profilesHelp')}</p>
+        <p className="mt-[0.4rem] max-w-[48rem] text-[0.95rem] text-muted">{t('kidHelp')}</p>
+        {s.parent_pin_set && (
+          <button type="button" data-nav className={`${btn} mt-[0.6rem]`} onClick={() => withParent(() => setPinStep({ kind: 'new', then: () => {} }))}>
+            {t('parentPinChange')}
+          </button>
+        )}
+        {pinStep && (
+          <PinPad
+            key={pinStep.kind}
+            title={t(pinStep.kind === 'check' ? 'parentPinEnter' : pinStep.kind === 'new' ? 'parentPinNew' : 'parentPinAgain')}
+            onCancel={() => setPinStep(null)}
+            onSubmit={pinSubmit}
+          />
+        )}
+        {choosing && (
+          <Dialog label={t('kidChoose', { name: choosing.name })} wide>
+            <h2 className="mb-[0.8rem] text-[1.5rem] font-bold">{t('kidChoose', { name: choosing.name })}</h2>
+            <div className="flex flex-wrap gap-[0.4rem]">
+              {all.map((it) => {
+                const on = choosing.picked.includes(it.id);
+                return (
+                  <button key={it.id} type="button" data-nav aria-pressed={on} className={chip(on)} onClick={() => setChoosing({ ...choosing, picked: on ? choosing.picked.filter((x) => x !== it.id) : [...choosing.picked, it.id] })}>
+                    {it.title}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-[1rem] flex gap-[0.5rem]">
+              <button type="button" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const c = choosing; setChoosing(null); await kidOp({ action: 'allow', id: c.id, items: c.picked }); say(t('saved')); }}>
+                {t('save')}
+              </button>
+              <button type="button" data-nav className={btn} onClick={() => setChoosing(null)}>{t('cancel')}</button>
+            </div>
+          </Dialog>
+        )}
       </Section>
 
       <Section title={t('sHidden')}>
@@ -176,7 +277,7 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
         <div className="mt-[0.8rem] flex gap-[0.6rem]">
           <button type="button" data-nav className={btn} onClick={async () => setUpdate(await api('/api/update'))}>{t('checkUpdates')}</button>
           {update?.available && (
-            <button type="button" data-nav className={`${btn} bg-accent text-accent-ink`} onClick={async () => { const r = await api<{ ok: boolean; message: string }>('/api/update', {}); say(r.ok ? t('updating') : r.message); }}>
+            <button type="button" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const r = await api<{ ok: boolean; message: string }>('/api/update', {}); say(r.ok ? t('updating') : r.message); }}>
               {t('updateNow')}
             </button>
           )}

@@ -134,6 +134,26 @@ class App:
     def item(self, iid: str) -> library.Item | None:
         return next((i for i in self.items if i.id == iid), None)
 
+    # Parent PIN guesses: five wrong in a row locks it for a minute.
+    parent_fails = 0
+    parent_locked_until = 0.0
+
+    def parent_ok(self, pin) -> tuple[bool, str]:
+        """Check the parent PIN. Returns (ok, code): ok, wrong or locked. The TV words it."""
+        now = time.time()
+        if now < self.parent_locked_until:
+            return False, "locked"
+        want = str(self.cfg.get("parent_pin") or "")
+        if want and isinstance(pin, str) and secrets.compare_digest(pin, want):
+            self.parent_fails = 0
+            return True, "ok"
+        self.parent_fails += 1
+        if self.parent_fails >= 5:
+            self.parent_fails = 0
+            self.parent_locked_until = now + 60
+            return False, "locked"
+        return False, "wrong"
+
     def profile(self, pid: str | None) -> dict:
         ps = self.cfg["profiles"]
         return next((p for p in ps if p["id"] == pid), ps[0])
@@ -351,8 +371,10 @@ class Handler(BaseHTTPRequestHandler):
             it = a.item(str(b.get("id", "")))
             if not it:
                 return self.send_json({"ok": False, "message": "Not found. Try rescanning the library."}, 404)
-            ok = library.launch(it)
             prof = a.profile(b.get("profile"))
+            if prof.get("kid") and it.id not in prof.get("allowed", []):
+                return self.send_json({"ok": False, "code": "kid_blocked", "message": "This profile can't open that. A grown-up can add it in Settings."}, 403)
+            ok = library.launch(it)
             prof["recent"] = [r for r in prof.get("recent", []) if r["id"] != it.id][:19]
             prof["recent"].insert(0, {"id": it.id, "at": int(time.time())})
             config.save(a.cfg)
@@ -377,10 +399,41 @@ class Handler(BaseHTTPRequestHandler):
                 a.rescan()
             a.broadcast({"t": "settings"})
             return self.send_json({"ok": True, "settings": config.public(a.cfg)})
+        if p == "/api/parent":
+            act = b.get("action")
+            pin = b.get("pin")
+            if act == "check":
+                ok, code = a.parent_ok(pin)
+                return self.send_json({"ok": ok, "code": code}, 200 if ok else 403)
+            if act == "set":
+                if a.cfg.get("parent_pin"):
+                    ok, code = a.parent_ok(b.get("current"))
+                    if not ok:
+                        return self.send_json({"ok": False, "code": code}, 403)
+                if not (isinstance(pin, str) and len(pin) == 4 and pin.isdigit() and pin.isascii()):
+                    return self.send_json({"ok": False, "code": "bad_pin", "message": "The parent PIN is 4 digits."}, 400)
+                a.cfg["parent_pin"] = pin
+                config.save(a.cfg)
+                a.broadcast({"t": "settings"})
+                return self.send_json({"ok": True})
+            return self.send_json({"error": "unknown action"}, 400)
         if p == "/api/profiles":
             ps = a.cfg["profiles"]
             act = b.get("action")
-            if act == "add":
+            target = next((x for x in ps if x["id"] == b.get("id")), None)
+            # Kid settings, and removing a kid profile, need the parent PIN.
+            if act in ("kid", "allow") or (act in ("delete", "rename") and target and target.get("kid")):
+                if not a.cfg.get("parent_pin"):
+                    return self.send_json({"ok": False, "code": "unset", "message": "Set a parent PIN first."}, 400)
+                ok, code = a.parent_ok(b.get("parent"))
+                if not ok:
+                    return self.send_json({"ok": False, "code": code}, 403)
+            if act == "kid" and target:
+                target["kid"] = bool(b.get("on"))
+                target.setdefault("allowed", [])
+            elif act == "allow" and target and _ids(b.get("items")):
+                target["allowed"] = list(dict.fromkeys(b["items"]))
+            elif act == "add":
                 pid = "p" + secrets.token_hex(3)
                 ps.append({"id": pid, "name": str(b.get("name", "Player"))[:24] or "Player", "color": config.PROFILE_COLORS[len(ps) % len(config.PROFILE_COLORS)], "favorites": []})
             elif act == "rename":
