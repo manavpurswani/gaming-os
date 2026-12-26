@@ -27,9 +27,10 @@ test('a PlayStation controller: d-pad moves, bumpers change section, Cross opens
   await tap(tv, 15); // d-pad right
   expect(await focusedItem(tv)).toBe('steam:3900090');
   await expect(tv.locator('footer')).toContainText('✕'); // hints switched to PlayStation glyphs
+  await tap(tv, 14); // d-pad left, back to Lantern Drift (opening it keeps the play order other tests expect)
   await tap(tv, 0); // Cross
-  await expect(tv.getByRole('status')).toContainText('Mossy Kingdom');
-  await expect.poll(async () => (await calls(request)).some((c) => c.includes('rungameid/3900090'))).toBe(true);
+  await expect(tv.getByRole('status')).toContainText('Lantern Drift');
+  await expect.poll(async () => (await calls(request)).some((c) => c.includes('rungameid/3900010'))).toBe(true);
   await tap(tv, 1); // Circle closes the overlay
   await tap(tv, 5); // R1: next section
   await expect(tv.getByRole('button', { name: 'Games', exact: true })).toHaveAttribute('aria-current', 'page');
