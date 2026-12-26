@@ -31,10 +31,11 @@ H=/home/deck
 
 # Couch's source as the installer would download it (working tree, so uncommitted changes count).
 mkdir -p /tmp/repo
-tar -C /src --exclude=./ui/node_modules --exclude=./.git --exclude=./ui/test-results -cf - . | tar -C /tmp/repo -xf -
+tar -C /src --exclude=./ui/node_modules --exclude=./.git --exclude=./ui/test-results -cf - . | tar -C /tmp/repo --no-same-owner -xf -
+chown -R root:root /tmp/repo
 tar -C /tmp -czf /tmp/couch.tar.gz --transform 's,^repo,gaming-os-main,' repo
 if [ "$WITH_GIT" = 1 ]; then
-  git -C /tmp/repo init -q -b main && git -C /tmp/repo add -A && git -C /tmp/repo -c user.email=t@t -c user.name=t commit -qm test
+  { git -C /tmp/repo init -q -b main && git -C /tmp/repo add -A && git -C /tmp/repo -c user.email=t@t -c user.name=t commit -qm test; } || fail "couldn't make the test repo"
   chmod -R a+rX /tmp/repo
   su deck -c "git config --global --add safe.directory '*'"
 fi

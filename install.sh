@@ -174,6 +174,9 @@ main() {
   if [ -f "$MANIFEST" ]; then prior_linger="$(grep -m1 '^linger ' "$MANIFEST" || true)"; fi
 
   get_code
+  if [ "$DRY" = 0 ] && ! is_couch_dir "$DIR"; then
+    die "The download in $DIR doesn't look like Couch. Delete that folder and try again."
+  fi
   record user "$DIR"
 
   # The home screen is prebuilt into couchd/web, so no Node.js is needed on the box.
