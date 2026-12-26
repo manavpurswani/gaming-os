@@ -6,6 +6,7 @@
   python3 -m couchd add-to-steam     add Couch to Steam as a non-Steam game (Gaming Mode)
   python3 -m couchd update           pull the latest version and restart
   python3 -m couchd pin              show the phone pairing PIN
+  python3 -m couchd sim              run against a simulated box (development, no games PC needed)
 """
 from __future__ import annotations
 
@@ -97,6 +98,11 @@ def main(argv=None) -> int:
     sub.add_parser("add-to-steam")
     sub.add_parser("update")
     sub.add_parser("pin")
+    sub.add_parser("sim", help="run against a simulated box")
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["sim"]:
+        from . import sim
+
+        return sim.main((argv if argv is not None else sys.argv[1:])[1:])
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     if args.cmd in (None, "serve"):

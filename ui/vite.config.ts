@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react-swc';
 import tailwindcss from '@tailwindcss/vite';
 
 // The build goes straight into the Python package, which serves it.
-// `npm run dev` proxies the API to a couchd running in demo mode:
-//   COUCH_DEMO=1 python3 -m couchd serve
+// `npm run dev` proxies the API to a couchd running against a simulated box:
+//   python3 -m couchd sim
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: { outDir: '../couchd/web', emptyOutDir: true, target: 'es2022' },

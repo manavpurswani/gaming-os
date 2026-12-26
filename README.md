@@ -71,10 +71,14 @@ Please open an issue with `couch doctor` output if anything misbehaves.
 
 ```bash
 python3 -m unittest discover -s tests                 # daemon tests, standard library only
-COUCH_DEMO=1 python3 -m couchd serve                   # demo library at http://localhost:7788
-cd ui && npm install && npm run dev                    # live UI against the demo server
+python3 -m couchd sim                                  # a simulated box at http://127.0.0.1:7788 (see below)
+cd ui && npm install && npm run dev                    # live UI against the simulated box
 cd ui && npm run build                                 # writes the UI into couchd/web (committed, so boxes need no Node)
 ```
+
+### The simulated box
+
+`python3 -m couchd sim` builds a pretend living-room PC in a temporary folder and runs the real server against it: Steam (two library folders, play history, a Steam ROM Manager shortcut with grid art), Heroic, Lutris, RetroArch playlists and Flatpak apps, all with invented games and cover art. `steam`, `flatpak`, `systemctl`, `cec-ctl` and the rest are stand-ins that only write what they were asked to do into `calls.log`, and phone input goes to logging devices. It never touches your real home folder or system, and it listens on 127.0.0.1 only. Options: `--port`, `--dir`, `--fresh`.
 
 ## Privacy and security
 

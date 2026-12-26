@@ -86,6 +86,7 @@ class App:
         self.failed_pairs: list[float] = []
         self.clients: set = set()  # live WebSocket handlers
         self.lock = threading.Lock()
+        self.port = self.cfg["port"]  # the port actually served, set by serve()
         self.rescan()
         threading.Thread(target=self._rescan_loop, daemon=True).start()
 
@@ -269,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 "settings": config.public(a.cfg),
                 "input": a.input.available,
                 "cec": devices.cec_backend(),
-                "remote_url": f"http://{lan_ip()}:{a.cfg['port']}/remote",
+                "remote_url": f"http://{lan_ip()}:{a.port}/remote",
                 "phones": a.phones(),
             }
             if self.local:
@@ -292,13 +293,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(library.where_to_watch(q.get("q", ""), a.cfg.get("tmdb_key", ""), a.cfg.get("region", "US"), enabled))
         if p == "/api/update":
             return self.send_json(config.update_status())
-        if p.startswith("/api/art/steam/"):
-            appid = p.rsplit("/", 1)[-1]
-            for root in library.steam_roots():
-                f = library.steam_art(root, appid)
-                if f:
-                    return self.send_file(f, "public, max-age=86400")
-            return self.send_error(404)
+        if p == "/api/art":
+            # Only files the scanners found as cover art for a known item; never a path from the request.
+            it = a.item(q.get("id", ""))
+            if not it or not it.art_path:
+                return self.send_error(404)
+            return self.send_file(Path(it.art_path), "public, max-age=86400")
+        if p == "/api/sim" and library.DEMO and self.local:
+            log_file = Path(os.environ.get("COUCH_SIM_LOG", "/nonexistent"))
+            calls = log_file.read_text().splitlines()[-100:] if log_file.exists() else []
+            return self.send_json({"calls": calls, "input": a.input.recent()})
         return self.send_json({"error": "not found"}, 404)
 
     def api_post(self, p: str, b: dict):
@@ -425,6 +429,7 @@ def serve(port: int | None = None, host: str = "0.0.0.0"):
     global APP
     APP = App()
     port = port or APP.cfg["port"]
+    APP.port = port
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     log.info("Couch %s on http://%s:%s (TV) and http://%s:%s/remote (phones)", config.VERSION, "localhost", port, lan_ip(), port)

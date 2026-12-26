@@ -163,6 +163,10 @@ class Input:
     def available(self) -> bool:
         return bool(getattr(self.pad, "real", False))
 
+    def recent(self) -> dict:
+        """What the logging devices received (simulated box and tests only)."""
+        return {name: [list(e) for e in getattr(d, "recent", [])] for name, d in (("pad", self.pad), ("keyboard", self.keyboard), ("mouse", self.mouse))}
+
     def handle(self, msg: dict, held: dict | None = None) -> None:
         """Applies one phone message. `held` tracks what that phone is holding, for release()."""
         held = {} if held is None else held
@@ -228,6 +232,10 @@ class Input:
 # ---------- HDMI-CEC ----------
 
 def cec_device() -> str | None:
+    """The kernel CEC device. COUCH_CEC_DEVICE picks one when a box has several (or an unusual path)."""
+    forced = os.environ.get("COUCH_CEC_DEVICE")
+    if forced:
+        return forced if os.path.exists(forced) else None
     return next((f"/dev/cec{i}" for i in range(4) if os.path.exists(f"/dev/cec{i}")), None)
 
 
@@ -293,8 +301,11 @@ def power(action: str, cec_enabled: bool = True) -> dict:
     cmds = {"sleep": ["systemctl", "suspend"], "restart": ["systemctl", "reboot"], "shutdown": ["systemctl", "poweroff"]}
     if action not in cmds:
         return {"ok": False, "message": "unknown action"}
-    if os.environ.get("COUCH_DEMO") == "1":
-        return {"ok": True, "message": f"demo: would run {' '.join(cmds[action])}"}
+    if os.environ.get("COUCH_SIM") == "1":
+        # A simulated box must never power off the computer it runs on.
+        tool = shutil.which("systemctl") or ""
+        if not tool.startswith(os.environ.get("COUCH_SIM_DIR", "/nonexistent") + "/"):
+            return {"ok": False, "message": "Simulated box: refusing to use the real systemctl."}
     # On sleep the couch-cec-sleep unit already sends standby; only shutdown needs it here.
     if action == "shutdown" and cec_enabled:
         cec("standby")

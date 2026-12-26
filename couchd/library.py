@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import difflib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -21,7 +22,8 @@ from . import vdf
 from . import agent
 
 HOME = Path.home()
-DEMO = os.environ.get("COUCH_DEMO") == "1"
+# A simulated box (python3 -m couchd sim): fake stores and fake system tools, real scanners.
+DEMO = os.environ.get("COUCH_SIM") == "1"
 
 
 @dataclass
@@ -30,16 +32,25 @@ class Item:
     kind: str  # game | watch | music | app
     source: str  # steam | shortcut | heroic | lutris | service | flatpak | demo
     title: str
-    art: str = ""  # URL the UI can load (local via /api/art/..., or remote)
+    art: str = ""  # URL the UI can load (local via /api/art?id=..., or remote)
     color: str = ""  # tile colour when there's no art
     last_played: int = 0  # epoch seconds
     launch: list = field(default_factory=list)  # argv, never shown to the UI
     note: str = ""
+    art_path: str = ""  # local cover file, served by /api/art; never shown to the UI
 
     def public(self) -> dict:
         d = asdict(self)
         d.pop("launch")
+        d.pop("art_path")
         return d
+
+    def with_art(self, path: Path | None) -> "Item":
+        """Uses a local cover file when there is one."""
+        if path:
+            self.art_path = str(path)
+            self.art = f"/api/art?id={urllib.parse.quote(self.id, safe='')}"
+        return self
 
 
 # Steam tools that show up as "installed apps" but aren't games.
@@ -47,6 +58,15 @@ STEAM_TOOLS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common Redist
 
 
 # ---------- Steam ----------
+
+def grid_art(root: Path, appid: str | int) -> Path | None:
+    """userdata/<user>/config/grid/<appid>p.png: portrait art set in Steam, or by Steam ROM Manager for emulated games."""
+    for ext in ("png", "jpg", "jpeg", "webp"):
+        hits = glob.glob(str(root / f"userdata/*/config/grid/{appid}p.{ext}"))
+        if hits:
+            return Path(hits[0])
+    return None
+
 
 def steam_roots() -> list[Path]:
     candidates = [
@@ -96,6 +116,10 @@ def steam_last_played(root: Path) -> dict[str, int]:
 
 
 def steam_art(root: Path, appid: str) -> Path | None:
+    """The portrait cover: custom grid art first (what the user chose), then Steam's cache."""
+    grid = grid_art(root, appid)
+    if grid:
+        return grid
     cache = root / "appcache/librarycache"
     for pattern in (f"{appid}/library_600x900.jpg", f"{appid}/*/library_600x900.jpg", f"{appid}_library_600x900.jpg"):
         hits = glob.glob(str(cache / pattern))
@@ -125,8 +149,8 @@ def steam_games() -> list[Item]:
                 appid, name = str(st.get("appid", "")), st.get("name", "")
                 if not appid or not name or STEAM_TOOLS.match(name):
                     continue
-                art = f"/api/art/steam/{appid}" if steam_art(root, appid) else f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg"
-                items.append(Item(f"steam:{appid}", "game", "steam", name, art=art, last_played=played.get(appid, 0), launch=steam_command(f"steam://rungameid/{appid}")))
+                it = Item(f"steam:{appid}", "game", "steam", name, art=f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg", last_played=played.get(appid, 0), launch=steam_command(f"steam://rungameid/{appid}"))
+                items.append(it.with_art(steam_art(root, appid)))
         items.extend(steam_shortcuts(root, played))
     return _dedupe(items)
 
@@ -148,7 +172,9 @@ def steam_shortcuts(root: Path, played: dict[str, int]) -> list[Item]:
             if not name or appid is None or name == "Couch":
                 continue
             gid = vdf.shortcut_rungameid(int(appid))
-            out.append(Item(f"shortcut:{appid & 0xFFFFFFFF}", "game", "shortcut", name, color="#3a3f4b", last_played=int(vdf.get_ci(sc, "LastPlayTime") or 0), launch=steam_command(f"steam://rungameid/{gid}")))
+            short = int(appid) & 0xFFFFFFFF
+            it = Item(f"shortcut:{short}", "game", "shortcut", name, color="#3a3f4b", last_played=int(vdf.get_ci(sc, "LastPlayTime") or 0), launch=steam_command(f"steam://rungameid/{gid}"))
+            out.append(it.with_art(grid_art(root, short)))
     return out
 
 
@@ -158,30 +184,39 @@ def heroic_dirs() -> list[Path]:
     return [p for p in (HOME / ".config/heroic", HOME / ".var/app/com.heroicgameslauncher.hgl/config/heroic") if p.exists()]
 
 
+def _heroic_library(path: Path, key: str) -> dict[str, dict]:
+    """app_name -> entry from Heroic's store cache (titles and cover art URLs)."""
+    try:
+        return {str(g.get("app_name")): g for g in json.loads(path.read_text()).get(key, []) if isinstance(g, dict)}
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return {}
+
+
+def _remote_art(entry: dict) -> str:
+    url = str(entry.get("art_square") or "")
+    return url if url.startswith("https://") else ""
+
+
 def heroic_games() -> list[Item]:
     items: list[Item] = []
     for d in heroic_dirs():
         epic = d / "legendaryConfig/legendary/installed.json"
         if epic.exists():
+            lib = _heroic_library(d / "store_cache/legendary_library.json", "library")
             try:
                 for app, info in json.loads(epic.read_text()).items():
-                    items.append(Item(f"heroic:legendary:{app}", "game", "heroic", info.get("title", app), color="#2a2a2a", launch=["xdg-open", f"heroic://launch?appName={urllib.parse.quote(app)}&runner=legendary"], note="Epic Games"))
+                    entry = lib.get(app, {})
+                    items.append(Item(f"heroic:legendary:{app}", "game", "heroic", info.get("title", app), art=_remote_art(entry), color="#2a2a2a", launch=["xdg-open", f"heroic://launch?appName={urllib.parse.quote(app)}&runner=legendary"], note="Epic Games"))
             except (OSError, json.JSONDecodeError, AttributeError):
                 pass
         gog_installed = d / "gog_store/installed.json"
         if gog_installed.exists():
-            titles = {}
-            lib = d / "store_cache/gog_library.json"
-            if lib.exists():
-                try:
-                    for g in json.loads(lib.read_text()).get("games", []):
-                        titles[str(g.get("app_name"))] = g.get("title")
-                except (OSError, json.JSONDecodeError, AttributeError):
-                    pass
+            lib = _heroic_library(d / "store_cache/gog_library.json", "games")
             try:
                 for g in json.loads(gog_installed.read_text()).get("installed", []):
                     app = str(g.get("appName"))
-                    items.append(Item(f"heroic:gog:{app}", "game", "heroic", titles.get(app) or app, color="#5c2d91", launch=["xdg-open", f"heroic://launch?appName={app}&runner=gog"], note="GOG"))
+                    entry = lib.get(app, {})
+                    items.append(Item(f"heroic:gog:{app}", "game", "heroic", entry.get("title") or app, art=_remote_art(entry), color="#5c2d91", launch=["xdg-open", f"heroic://launch?appName={urllib.parse.quote(app)}&runner=gog"], note="GOG"))
             except (OSError, json.JSONDecodeError, AttributeError):
                 pass
     return items
@@ -196,12 +231,71 @@ def lutris_games() -> list[Item]:
             continue
         try:
             con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-            for gid, name, last in con.execute("SELECT id, name, COALESCE(lastplayed, 0) FROM games WHERE installed = 1"):
+            for gid, name, slug, last in con.execute("SELECT id, name, COALESCE(slug, ''), COALESCE(lastplayed, 0) FROM games WHERE installed = 1"):
                 cmd = ["lutris", f"lutris:rungameid/{gid}"] if shutil.which("lutris") else ["flatpak", "run", "net.lutris.Lutris", f"lutris:rungameid/{gid}"]
-                items.append(Item(f"lutris:{gid}", "game", "lutris", name, color="#ff9900", last_played=int(last or 0), launch=cmd))
+                items.append(Item(f"lutris:{gid}", "game", "lutris", name, color="#7a4a12", last_played=int(last or 0), launch=cmd).with_art(lutris_art(db, slug)))
             con.close()
         except sqlite3.Error:
             pass
+    return items
+
+
+def lutris_art(db: Path, slug: str) -> Path | None:
+    """Lutris keeps covers in its data folder (older) or cache folder (newer)."""
+    if not slug or "/" in slug or slug.startswith("."):
+        return None
+    data = db.parent  # ~/.local/share/lutris or the Flatpak's data/lutris
+    for d in (data / "coverart", data.parent.parent / "cache/lutris/coverart", HOME / ".cache/lutris/coverart"):
+        for ext in ("jpg", "png"):
+            f = d / f"{slug}.{ext}"
+            if f.is_file():
+                return f
+    return None
+
+
+# ---------- RetroArch playlists (emulated games) ----------
+
+def retroarch_dirs() -> list[tuple[Path, list]]:
+    """(config dir, argv prefix) for native and Flatpak RetroArch."""
+    out = []
+    native = HOME / ".config/retroarch"
+    if native.is_dir():
+        out.append((native, ["retroarch"]))
+    flat = HOME / ".var/app/org.libretro.RetroArch/config/retroarch"
+    if flat.is_dir():
+        out.append((flat, ["flatpak", "run", "org.libretro.RetroArch"]))
+    return out
+
+
+def thumb_name(label: str) -> str:
+    """RetroArch's thumbnail file name for a playlist label: these characters become underscores."""
+    return re.sub(r'[&*/:`<>?\\|"]', "_", label)
+
+
+def retroarch_games() -> list[Item]:
+    items: list[Item] = []
+    for cfg, prefix in retroarch_dirs():
+        for lpl in sorted((cfg / "playlists").glob("*.lpl")):
+            system = lpl.stem
+            try:
+                data = json.loads(lpl.read_text(errors="replace"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            default_core = str(data.get("default_core_path") or "")
+            for e in (data.get("items") or [])[:5000]:
+                if not isinstance(e, dict) or not e.get("path"):
+                    continue
+                rom = str(e["path"])
+                label = str(e.get("label") or Path(rom.split("#")[0]).stem)
+                core = str(e.get("core_path") or "")
+                core = core if core and core != "DETECT" else default_core
+                argv = [*prefix, "-L", core, rom] if core and core != "DETECT" else [*prefix, rom]
+                key = hashlib.sha1(f"{lpl.name}|{rom}".encode()).hexdigest()[:12]
+                thumb = cfg / "thumbnails" / system / "Named_Boxarts" / f"{thumb_name(label)}.png"
+                it = Item(f"retroarch:{key}", "game", "retroarch", label, color="#25304a", launch=argv, note=system)
+                items.append(it.with_art(thumb if thumb.is_file() else None))
     return items
 
 
@@ -327,22 +421,6 @@ def service_items(enabled: list[str], browser: str) -> list[Item]:
     return out
 
 
-# ---------- Demo library (COUCH_DEMO=1, for development without a games PC) ----------
-
-DEMO_GAMES = [
-    ("570", "Dota 2", 3), ("730", "Counter-Strike 2", 30), ("620", "Portal 2", 300), ("1145360", "Hades", 1),
-    ("413150", "Stardew Valley", 50), ("504230", "Celeste", 900), ("367520", "Hollow Knight", 120), ("252950", "Rocket League", 7),
-    ("1086940", "Baldur's Gate 3", 2), ("2379780", "Balatro", 15),
-]
-
-
-def demo_items() -> list[Item]:
-    now = int(time.time())
-    out = [Item(f"steam:{a}", "game", "demo", n, art=f"https://cdn.cloudflare.steamstatic.com/steam/apps/{a}/library_600x900.jpg", last_played=now - h * 3600, launch=[], note="demo") for a, n, h in DEMO_GAMES]
-    out.append(Item("heroic:legendary:demo", "game", "demo", "Alan Wake 2", color="#2a2a2a", note="Epic Games (demo)"))
-    return out
-
-
 # ---------- Everything ----------
 
 def _dedupe(items: list[Item]) -> list[Item]:
@@ -357,12 +435,9 @@ def _dedupe(items: list[Item]) -> list[Item]:
 def scan(cfg: dict) -> list[Item]:
     global _flatpak_cache
     _flatpak_cache = None
-    if DEMO:
-        items = demo_items()
-    else:
-        items = steam_games() + heroic_games() + lutris_games()
+    items = steam_games() + heroic_games() + lutris_games() + retroarch_games()
     items += service_items(cfg.get("services", []), cfg.get("browser", "auto"))
-    items += [] if DEMO else flatpak_items()
+    items += flatpak_items()
     return _dedupe(items)
 
 

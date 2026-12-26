@@ -170,18 +170,109 @@ class WebSocketTests(unittest.TestCase):
         self.assertEqual(server.ws_encode("hi")[:2], b"\x81\x02")
 
 
+class SimWorld:
+    """A simulated box in a temp folder (couchd.sim), with the scanners pointed at it."""
+
+    @classmethod
+    def enter(cls):
+        from couchd import sim
+
+        cls.world = Path(tempfile.mkdtemp())
+        cls.home = sim.build(cls.world)
+        cls._saved = (library.HOME, dict(os.environ))
+        library.HOME = cls.home
+        env = sim.env_for(cls.world)
+        for k in ("PATH", "XDG_RUNTIME_DIR", "COUCH_CEC_DEVICE", "COUCH_SIM", "COUCH_SIM_DIR", "COUCH_SIM_LOG"):
+            os.environ[k] = env[k]
+        library.DEMO = True
+
+    @classmethod
+    def leave(cls):
+        library.HOME, env = cls._saved
+        os.environ.clear()
+        os.environ.update(env)
+        library.DEMO = False
+
+    @classmethod
+    def calls(cls):
+        return (cls.world / "calls.log").read_text().splitlines()
+
+
+class SimScanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        SimWorld.enter()
+        cls.items = {i.title: i for i in library.scan({"services": ["netflix", "spotify"], "browser": "auto"})}
+
+    @classmethod
+    def tearDownClass(cls):
+        SimWorld.leave()
+
+    def test_every_store_is_found_and_tools_are_not(self):
+        sources = {i.source for i in self.items.values()}
+        self.assertTrue({"steam", "shortcut", "heroic", "lutris", "retroarch", "service", "flatpak"} <= sources)
+        self.assertNotIn("Proton Experimental", self.items)
+        self.assertNotIn("Couch", self.items)  # its own Steam shortcut
+        self.assertNotIn("Chromium", self.items)  # browsers aren't apps on the home screen
+        self.assertNotIn("Uninstalled Thing", self.items)
+        self.assertNotIn("Spotify", [i.title for i in self.items.values() if i.source == "service"])  # the native app wins
+
+    def test_cover_art_comes_from_every_place_it_lives(self):
+        for title in ("Lantern Drift", "Comet Quest", "Brick Bandits", "Space Mole: Deep Dig"):
+            it = self.items[title]
+            self.assertTrue(it.art.startswith("/api/art?id="), title)
+            self.assertTrue(Path(it.art_path).is_file(), title)
+        self.assertNotIn("art_path", self.items["Lantern Drift"].public())
+        self.assertEqual(self.items["ES-DE"].art, "")
+
+    def test_retroarch_uses_the_playlist_default_core_for_detect(self):
+        argv = self.items["Pixel Knight"].launch
+        self.assertEqual(argv[:3], ["flatpak", "run", "org.libretro.RetroArch"])
+        self.assertEqual(argv[3], "-L")
+        self.assertTrue(argv[4].endswith("sim_libretro.so"))
+        self.assertEqual(library.thumb_name('A: B/C?'), "A_ B_C_")
+
+    def test_play_history_from_steam_shortcuts_and_lutris(self):
+        self.assertGreater(self.items["Lantern Drift"].last_played, self.items["Orbit Garden"].last_played)
+        self.assertGreater(self.items["Brick Bandits"].last_played, 0)
+        self.assertGreater(self.items["Comet Quest"].last_played, 0)
+
+    def test_launches_power_and_cec_go_through_the_simulated_tools(self):
+        library.launch(self.items["Lantern Drift"])
+        library.launch(self.items["Netflix"])
+        self.assertTrue(devices.power("sleep")["ok"])
+        self.assertTrue(devices.cec("standby")["ok"])
+        time.sleep(0.3)
+        calls = SimWorld.calls()
+        self.assertIn("steam steam://rungameid/3900010", calls)
+        self.assertTrue(any(c.startswith("flatpak run org.chromium.Chromium --app=https://www.netflix.com") for c in calls))
+        self.assertIn("systemctl suspend", calls)
+        self.assertTrue(any(c.endswith("--to 0 --standby") for c in calls))
+
+    def test_a_simulated_box_never_uses_the_real_systemctl(self):
+        old = os.environ["PATH"]
+        os.environ["PATH"] = "/usr/bin:/bin"
+        try:
+            self.assertFalse(devices.power("shutdown")["ok"])
+        finally:
+            os.environ["PATH"] = old
+
+
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        library.DEMO = True
+        SimWorld.enter()
         server.APP = server.App()
         cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
+        server.APP.port = cls.port
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
+        cls.httpd.server_close()
+        SimWorld.leave()
 
     def req(self, path, body=None):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
@@ -192,13 +283,21 @@ class ServerTests(unittest.TestCase):
         st = self.req("/api/state")
         self.assertTrue(st["demo"])
         self.assertEqual(len(st["pin"]), 6)
+        self.assertTrue(st["remote_url"].endswith(f":{self.port}/remote"))  # the port really served
         lib = self.req("/api/library")
-        self.assertTrue(any(i["title"] == "Hades" for i in lib["items"]))
-        self.assertIn("Hades", [r["title"] for r in lib["recent"][:3]])  # most recently played demo game
+        self.assertTrue(any(i["title"] == "Lantern Drift" for i in lib["items"]))
+        self.assertTrue(all("launch" not in i and "art_path" not in i for i in lib["items"]))
 
     def test_launch_records_recent(self):
-        self.req("/api/launch", {"id": "steam:620"})
-        self.assertEqual(self.req("/api/library")["recent"][0]["id"], "steam:620")
+        self.req("/api/launch", {"id": "steam:3900030"})
+        self.assertEqual(self.req("/api/library")["recent"][0]["id"], "steam:3900030")
+
+    def test_art_is_served_only_for_known_items(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=steam%3A3900010", timeout=5) as r:
+            self.assertEqual(r.headers["Content-Type"], "image/jpeg")
+        for bad in ("../../etc/passwd", "steam%3A1", ""):
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id={bad}", timeout=5)
 
     def test_pairing(self):
         pin = self.req("/api/state")["pin"]
