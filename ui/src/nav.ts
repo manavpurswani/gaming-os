@@ -106,6 +106,8 @@ export interface NavHandlers {
   section?: (dir: 1 | -1) => void;
   activity?: () => void;
   pad?: (kind: PadKind) => void;
+  /** Called on a new controller press; return true to swallow it (the press only wakes the screen). */
+  wake?: () => boolean;
 }
 
 const typing = () => {
@@ -160,8 +162,9 @@ export function useNav(h: NavHandlers) {
       else if (e.key === '/') (e.preventDefault(), ref.current.search?.());
       else if (e.key === 'o' || e.key === 'O') ref.current.options?.();
     };
+    const onPointer = () => ref.current.activity?.();
     window.addEventListener('keydown', onKey);
-    window.addEventListener('pointermove', () => ref.current.activity?.(), { passive: true });
+    window.addEventListener('pointermove', onPointer, { passive: true });
 
     // Gamepads: poll, with key-repeat for held directions.
     let raf = 0;
@@ -193,7 +196,6 @@ export function useNav(h: NavHandlers) {
           ['lt', b(6), () => jump(-1)],
           ['rt', b(7), () => jump(1)],
         ];
-        for (const [id, on, fire] of dirs) if (on) (active.add(id), press(id, now, fire));
         const once: [string, boolean, () => void][] = [
           ['a', b(0), () => (document.activeElement as HTMLElement | null)?.click()],
           ['b', b(1), () => ref.current.back?.()],
@@ -204,6 +206,13 @@ export function useNav(h: NavHandlers) {
           ['view', b(8), () => ref.current.options?.()],
           ['start', b(9), () => ref.current.menu?.()],
         ];
+        // The first press after the screen dimmed only wakes it, like a key does.
+        const fresh = [...dirs, ...once].filter(([id, on]) => on && !held.has(id));
+        if (fresh.length && ref.current.wake?.()) {
+          for (const [id] of [...dirs, ...once].filter(([, on]) => on)) (active.add(id), held.set(id, now));
+          continue;
+        }
+        for (const [id, on, fire] of dirs) if (on) (active.add(id), press(id, now, fire));
         for (const [id, on, fire] of once) {
           if (on) {
             active.add(id);
@@ -227,6 +236,7 @@ export function useNav(h: NavHandlers) {
     raf = requestAnimationFrame(loop);
     return () => {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointermove', onPointer);
       cancelAnimationFrame(raf);
     };
   }, []);

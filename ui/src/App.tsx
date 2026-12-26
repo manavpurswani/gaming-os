@@ -137,6 +137,8 @@ export function TV() {
   const [options, setOptions] = useState<Item | null>(null);
   const [launching, setLaunching] = useState<Item | null>(null);
   const [idle, setIdle] = useState(false);
+  const idleRef = useRef(false);
+  idleRef.current = idle;
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [seenPad, setSeenPad] = useState<PadKind>('keyboard');
@@ -313,6 +315,11 @@ export function TV() {
       lastInput.current = Date.now();
     },
     pad: (k) => setSeenPad(k),
+    wake: () => {
+      if (!idleRef.current) return false;
+      wake();
+      return true;
+    },
   });
 
   // Dim when idle (OLED care). Never while something is opening.
@@ -387,7 +394,7 @@ export function TV() {
           <span className="text-[1.5em] font-extrabold tracking-tight">Couch</span>
           <nav className="flex gap-[0.3em]" aria-label={t('hintSections')}>
             {tabs.map(([v, label]) => (
-              <button key={v} type="button" data-nav onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={`rounded-full px-[1em] py-[0.4em] text-[1.1em] font-semibold ${view === v ? 'bg-ink text-ground' : 'text-muted'}`}>
+              <button key={v} type="button" data-nav onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={`rounded-full px-[1em] py-[0.4em] text-[1.1em] font-semibold ${view === v ? 'bg-ink text-ground' : 'text-ink/80'}`}>
                 {t(label)}
               </button>
             ))}
