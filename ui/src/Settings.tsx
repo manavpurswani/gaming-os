@@ -1,8 +1,8 @@
 import QRCode from 'qrcode';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog, PinPad } from './Overlays';
 import type { State } from './App';
-import { useT } from './i18n';
+import { LangContext, useT } from './i18n';
 import { api } from './nav';
 
 const SERVICES: [string, string][] = [
@@ -47,6 +47,15 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
   const [update, setUpdate] = useState<{ available: boolean; reason?: string; current?: string; latest?: string; changes?: string[] } | null>(null);
   const [newName, setNewName] = useState('');
   const [items, setItems] = useState<{ id: string; title: string }[]>([]);
+  const lang = useContext(LangContext);
+  const [regionOpen, setRegionOpen] = useState(false);
+  const country = (code: string) => {
+    try {
+      return new Intl.DisplayNames([lang], { type: 'region' }).of(code) ?? code;
+    } catch {
+      return code;
+    }
+  };
   // Parent PIN: asked once per visit to Settings, then remembered until you leave.
   const parent = useRef('');
   const [pinStep, setPinStep] = useState<null | { kind: 'check' | 'new' | 'again'; first?: string; then: (pin: string) => void }>(null);
@@ -143,12 +152,24 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
       </Section>
 
       <Section title={t('sStreaming')}>
-        <label className="flex items-center justify-between gap-[1rem]">
+        <div className="flex items-center justify-between gap-[1rem]">
           <span className="text-[1.05rem]">{t('country')}</span>
-          <select data-nav className={field} value={s.region} onChange={(e) => save({ region: e.target.value })}>
-            {REGIONS.map((r) => <option key={r}>{r}</option>)}
-          </select>
-        </label>
+          {/* Not a <select>: a controller can't work the browser's own drop-down list. */}
+          <button type="button" data-nav className={btn} onClick={() => setRegionOpen(true)}>{country(s.region)}</button>
+        </div>
+        {regionOpen && (
+          <Dialog label={t('country')} wide>
+            <h2 className="mb-[0.8rem] text-[1.5rem] font-bold">{t('country')}</h2>
+            <div className="flex flex-wrap gap-[0.4rem]">
+              {[...REGIONS].sort((a, b) => country(a).localeCompare(country(b), lang)).map((r) => (
+                <button key={r} type="button" role="radio" aria-checked={s.region === r} data-nav className={chip(s.region === r)} onClick={() => { setRegionOpen(false); save({ region: r }); }}>
+                  {country(r)}
+                </button>
+              ))}
+            </div>
+            <button type="button" data-nav className={`${btn} mt-[1rem]`} onClick={() => setRegionOpen(false)}>{t('cancel')}</button>
+          </Dialog>
+        )}
         <div className="mt-[1rem]">
           <p className="text-[1.05rem]">{t('tmdbKey')} {s.tmdb_key_set && <span className="text-[0.95rem] text-good">· {t('tmdbSet')}</span>}</p>
           <p className="text-[0.95rem] text-muted">{t('tmdbHelp')}</p>

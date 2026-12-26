@@ -7,6 +7,7 @@ before they can send input or call the API.
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import json
 import logging
@@ -190,6 +191,19 @@ class App:
 
 APP: App | None = None
 
+GZIP_TYPES = {".js", ".css", ".html", ".svg", ".json"}
+_gz_cache: dict[tuple[str, int], bytes] = {}
+
+
+def gzipped(path: Path, data: bytes) -> bytes:
+    """gzip a static file once per version of it (keyed by path and modification time)."""
+    key = (str(path), path.stat().st_mtime_ns)
+    if key not in _gz_cache:
+        if len(_gz_cache) > 64:
+            _gz_cache.clear()
+        _gz_cache[key] = gzip.compress(data, 6, mtime=0)
+    return _gz_cache[key]
+
 _str = lambda n: lambda v: isinstance(v, str) and len(v) <= n  # noqa: E731
 _ids = lambda v: isinstance(v, list) and len(v) <= 2000 and all(isinstance(x, str) and len(x) <= 300 for x in v)  # noqa: E731
 
@@ -260,8 +274,16 @@ class Handler(BaseHTTPRequestHandler):
             data = path.read_bytes()
         except OSError:
             return self.send_error(404)
+        ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        # Compress the UI's text files: a phone on weak Wi-Fi gets the remote about three times faster.
+        gz = path.suffix in GZIP_TYPES and "gzip" in self.headers.get("Accept-Encoding", "")
+        if gz:
+            data = gzipped(path, data)
         self.send_response(200)
-        self.send_header("Content-Type", mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+        self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("X-Content-Type-Options", "nosniff")
         if sandbox:  # an SVG icon opened on its own must not run scripts as this origin
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")

@@ -146,3 +146,25 @@ test('a simulated box never runs the real power commands', async ({ request }) =
   expect(st.demo).toBe(true);
   expect((await calls(request)).every((c) => !c.startsWith('/'))).toBe(true);
 });
+
+test('the country for where-to-watch is picked with the controller, by name', async ({ browser, request }) => {
+  const tv = await openTv(browser);
+  await press(tv, 'F1');
+  await tv.getByRole('button', { name: 'United States' }).click();
+  const dlg = tv.getByRole('dialog', { name: 'Country for where to watch' });
+  await expect(dlg.getByRole('radio', { name: 'United States' })).toHaveAttribute('aria-checked', 'true');
+  await dlg.getByRole('radio', { name: 'Spain' }).focus();
+  await press(tv, 'Enter');
+  await expect.poll(async () => (await (await request.get('/api/state')).json()).settings.region).toBe('ES');
+  await request.post('/api/settings', { data: { region: 'US' } });
+});
+
+test('the header fits at the largest text size on a 720p TV', async ({ browser, request }) => {
+  await request.post('/api/settings', { data: { text_size: 1.4 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tv = await ctx.newPage();
+  await tv.goto('/');
+  await expect(tv.locator('[data-item]').first()).toBeVisible();
+  const [scroll, client] = await tv.evaluate(() => { const h = document.querySelector('header')!; return [h.scrollWidth, h.clientWidth]; });
+  expect(scroll).toBeLessThanOrEqual(client);
+});

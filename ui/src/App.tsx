@@ -382,24 +382,25 @@ export function TV() {
     <LangContext.Provider value={lang}>
       <div className="relative flex h-full flex-col overflow-hidden" aria-hidden={idle || undefined}>
         <Ambient item={view === 'settings' || view === 'search' ? null : focused} />
-        <header className="relative flex h-[5rem] shrink-0 items-center gap-[1.6rem] px-[3.5rem] pt-[0.6rem]">
-          <span className="text-[1.5rem] font-extrabold tracking-tight">Couch</span>
-          <nav className="flex gap-[0.3rem]" aria-label={t('hintSections')}>
+        {/* The header grows with Text size only up to Large, so it never runs off the screen. Sizes inside are in em. */}
+        <header className="relative flex h-[5em] shrink-0 items-center gap-[1.6em] whitespace-nowrap px-[3.5em] pt-[0.6em]" style={{ fontSize: 'calc(1rem * min(1, 1.2 / var(--ui-scale, 1)))' }}>
+          <span className="text-[1.5em] font-extrabold tracking-tight">Couch</span>
+          <nav className="flex gap-[0.3em]" aria-label={t('hintSections')}>
             {tabs.map(([v, label]) => (
-              <button key={v} type="button" data-nav onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={`rounded-full px-[1rem] py-[0.4rem] text-[1.1rem] font-semibold ${view === v ? 'bg-ink text-ground' : 'text-muted'}`}>
+              <button key={v} type="button" data-nav onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={`rounded-full px-[1em] py-[0.4em] text-[1.1em] font-semibold ${view === v ? 'bg-ink text-ground' : 'text-muted'}`}>
                 {t(label)}
               </button>
             ))}
           </nav>
           <span className="flex-1" />
-          {state?.demo && <span className="rounded-full bg-warn/15 px-[0.8rem] py-[0.25rem] text-[0.9rem] font-semibold text-warn">{t('simulated')}</span>}
+          {state?.demo && <span className="rounded-full bg-warn/15 px-[0.8em] py-[0.25em] text-[0.9em] font-semibold text-warn">{t('simulated')}</span>}
           {(state?.phones ?? 0) > 0 && (
-            <span className="flex items-center gap-[0.4rem] text-[1.05rem] text-muted" aria-label={t(state!.phones === 1 ? 'phonesNow' : 'phonesNowPlural', { n: state!.phones })}>
+            <span className="flex items-center gap-[0.4em] text-[1.05em] text-muted" aria-label={t(state!.phones === 1 ? 'phonesNow' : 'phonesNowPlural', { n: state!.phones })}>
               <svg width="1em" height="1em" viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="1.5" width="10" height="17" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="10" cy="15.2" r="1" fill="currentColor" /></svg>
               <span className="num">{state?.phones}</span>
             </span>
           )}
-          <Clock className="text-[1.4rem] font-semibold" />
+          <Clock className="text-[1.4em] font-semibold" />
           {me && (
             <button
               type="button"
@@ -411,8 +412,8 @@ export function TV() {
               <Avatar name={me.name} color={me.color} />
             </button>
           )}
-          <button type="button" data-nav onClick={() => setPower(true)} aria-label={t('power')} className="flex h-[2.3rem] w-[2.3rem] items-center justify-center rounded-full bg-surface">
-            <svg width="1.1rem" height="1.1rem" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 3v8M6.2 5.8a7 7 0 1 0 9.6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+          <button type="button" data-nav onClick={() => setPower(true)} aria-label={t('power')} className="flex h-[2.3em] w-[2.3em] shrink-0 items-center justify-center rounded-full bg-surface">
+            <svg width="1.1em" height="1.1em" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 3v8M6.2 5.8a7 7 0 1 0 9.6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
           </button>
         </header>
 

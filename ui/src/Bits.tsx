@@ -16,7 +16,7 @@ export function Glyph({ kind, action }: { kind: PadKind; action: Action }) {
   const label = LABELS[kind][action];
   const round = label.length === 1;
   return (
-    <span aria-hidden="true" className={`num inline-flex h-[1.6em] min-w-[1.6em] items-center justify-center rounded-full border-2 border-ink/70 px-[0.35em] text-[0.8em] font-bold leading-none text-ink ${round ? '' : 'rounded-[0.5em]'}`}>
+    <span aria-hidden="true" className={`${round && /[A-Za-z]/.test(label) ? 'font-sans' : 'num'} inline-flex h-[1.6em] min-w-[1.6em] items-center justify-center rounded-full border-2 border-ink/70 px-[0.35em] text-[0.8em] font-bold leading-none text-ink ${round ? '' : 'rounded-[0.5em]'}`}>
       {label}
     </span>
   );

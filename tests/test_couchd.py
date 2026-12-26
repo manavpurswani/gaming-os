@@ -410,6 +410,17 @@ class ServerTests(unittest.TestCase):
         self.req("/api/profiles", {"action": "delete", "id": kid, "parent": "4321"})
         server.APP.cfg["parent_pin"] = ""
 
+    def test_ui_files_are_compressed_for_browsers_that_ask(self):
+        import gzip
+
+        index = (Path(server.__file__).parent / "web" / "index.html").read_bytes()
+        r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.port}/", headers={"Accept-Encoding": "gzip"}), timeout=5)
+        self.assertEqual(r.headers["Content-Encoding"], "gzip")
+        self.assertEqual(gzip.decompress(r.read()), index)
+        r = urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5)
+        self.assertIsNone(r.headers["Content-Encoding"])
+        self.assertEqual(r.read(), index)
+
     def test_art_is_served_only_for_known_items(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=steam%3A3900010", timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/jpeg")
