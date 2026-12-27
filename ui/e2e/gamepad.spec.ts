@@ -11,11 +11,13 @@ const FAKE_PAD = () => {
   navigator.getGamepads = () => [pad as unknown as Gamepad];
 };
 
+// Hold a button for a few animation frames (Couch polls the pad once a frame), then let go.
 async function tap(page: Page, button: number) {
+  const frames = (n: number) => page.evaluate((k) => new Promise<void>((done) => { const step = (i: number) => (i ? requestAnimationFrame(() => step(i - 1)) : done()); step(k); }), n);
   await page.evaluate((b) => ((window as unknown as { __pad: { buttons: { pressed: boolean }[] } }).__pad.buttons[b].pressed = true), button);
-  await page.waitForTimeout(80);
+  await frames(4);
   await page.evaluate((b) => ((window as unknown as { __pad: { buttons: { pressed: boolean }[] } }).__pad.buttons[b].pressed = false), button);
-  await page.waitForTimeout(80);
+  await frames(4);
 }
 
 test('a PlayStation controller: d-pad moves, bumpers change section, Cross opens, hints show its buttons', async ({ browser, request }) => {
@@ -25,7 +27,7 @@ test('a PlayStation controller: d-pad moves, bumpers change section, Cross opens
   await tv.goto('/');
   await expect(tv.locator('[data-row="continue"] [data-item]').first()).toBeFocused();
   await tap(tv, 15); // d-pad right
-  expect(await focusedItem(tv)).toBe('steam:3900090');
+  await expect.poll(() => focusedItem(tv)).toBe('steam:3900090');
   await expect(tv.locator('footer')).toContainText('✕'); // hints switched to PlayStation glyphs
   await tap(tv, 14); // d-pad left, back to Lantern Drift (opening it keeps the play order other tests expect)
   await tap(tv, 0); // Cross
