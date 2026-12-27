@@ -421,6 +421,21 @@ class ServerTests(unittest.TestCase):
         self.assertIsNone(r.headers["Content-Encoding"])
         self.assertEqual(r.read(), index)
 
+    def test_odd_request_bodies_are_ignored_not_crashed_on(self):
+        for body, length in ((b"[1, 2]", "6"), (b"\xff\xfe", "2"), (b"{}", "abc"), (b"{}", "-5")):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/settings", data=body, method="POST", headers={"Content-Type": "application/json"})
+            req.add_unredirected_header("Content-Length", length)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+            except urllib.error.HTTPError as e:
+                self.assertLess(e.code, 500)
+        self.assertEqual(self.req("/api/state")["version"], server.config.VERSION)  # still up
+
+    def test_settings_file_is_private(self):
+        self.req("/api/settings", {"region": "US"})
+        self.assertEqual(server.config.path().stat().st_mode & 0o777, 0o600)
+
     def test_art_is_served_only_for_known_items(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=steam%3A3900010", timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/jpeg")

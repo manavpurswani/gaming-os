@@ -261,13 +261,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def body(self) -> dict:
-        n = int(self.headers.get("Content-Length", 0) or 0)
-        if not n:
+        """The JSON object sent with a request, or {} for anything else (bad length, not JSON, not an object)."""
+        try:
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            return {}
+        if n <= 0 or n > 1 << 20:
             return {}
         try:
-            return json.loads(self.rfile.read(min(n, 1 << 20)))
-        except json.JSONDecodeError:
+            data = json.loads(self.rfile.read(n))
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return {}
+        return data if isinstance(data, dict) else {}
 
     def send_file(self, path: Path, cache: str = "no-cache", sandbox: bool = False):
         try:
@@ -369,10 +374,10 @@ class Handler(BaseHTTPRequestHandler):
             recent += [i for i in sorted(items, key=lambda i: -i["last_played"]) if i["kind"] == "game" and i["last_played"] and i["id"] not in seen]
             return self.send_json({"items": items, "recent": recent[:10], "favorites": prof.get("favorites", [])})
         if p == "/api/search":
-            return self.send_json({"owned": library.search_owned(q.get("q", ""), a.items)})
+            return self.send_json({"owned": library.search_owned(q.get("q", "")[:200], a.items)})
         if p == "/api/watch":
             enabled = a.cfg.get("services", [])
-            return self.send_json(library.where_to_watch(q.get("q", ""), a.cfg.get("tmdb_key", ""), a.cfg.get("region", "US"), enabled))
+            return self.send_json(library.where_to_watch(q.get("q", "")[:200], a.cfg.get("tmdb_key", ""), a.cfg.get("region", "US"), enabled))
         if p == "/api/update":
             return self.send_json(config.update_status())
         if p == "/api/art":

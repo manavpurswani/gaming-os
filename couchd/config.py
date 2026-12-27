@@ -43,8 +43,11 @@ def path() -> Path:
 def load() -> dict:
     try:
         data = json.loads(path().read_text())
+        os.chmod(path(), 0o600)  # files from older versions were readable by other users
     except (FileNotFoundError, json.JSONDecodeError):
         data = {}
+    except OSError:
+        pass
     cfg = {**DEFAULTS, **data}
     if not cfg.get("pin") or len(str(cfg["pin"])) < 6:
         cfg["pin"] = f"{secrets.randbelow(1000000):06d}"
@@ -53,10 +56,14 @@ def load() -> dict:
 
 
 def save(cfg: dict) -> None:
+    # The file holds the pairing PIN, the parent PIN and the TMDB key: only this user may read it.
     with _lock:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         tmp = path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg, indent=2))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(cfg, indent=2))
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path())
 
 
