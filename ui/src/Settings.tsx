@@ -189,6 +189,7 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
             );
           })}
         </div>
+        {s.services.includes('youtube') && !state.vacuumtube && <p className="mt-[0.8rem] max-w-[48rem] text-[0.95rem] text-muted">{t('vacuumTip')}</p>}
       </Section>
 
       <Section title={t('sTv')}>

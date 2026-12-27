@@ -11,6 +11,7 @@ const en = {
   // Rows
   rowContinue: 'Continue', rowFavourites: 'Favourites', rowWatch: 'Watch', rowGames: 'Games', rowMusic: 'Music', rowApps: 'Apps',
   emptyLibrary: 'Nothing here yet. Install games in Steam, Heroic or Lutris, or turn on streaming services in Settings, then choose Rescan.',
+  vacuumTip: 'For YouTube with a controller, install the free VacuumTube app from Flathub (search for it in Discover, or see flathub.org/apps/rocks.shy.VacuumTube). The YouTube tile opens it once it’s installed.',
   streamingNote: 'Streaming apps open full screen in the browser. Picture quality is whatever each service allows in a Linux browser, often lower than on a TV app.',
   simulated: 'Simulated box',
   // Sources
@@ -82,6 +83,7 @@ const es: Record<Key, string> = {
   home: 'Inicio', games: 'Juegos', watch: 'Ver y escuchar', search: 'Buscar', settings: 'Ajustes',
   rowContinue: 'Continuar', rowFavourites: 'Favoritos', rowWatch: 'Ver', rowGames: 'Juegos', rowMusic: 'Música', rowApps: 'Apps',
   emptyLibrary: 'Aún no hay nada. Instala juegos en Steam, Heroic o Lutris, o activa servicios de streaming en Ajustes, y elige Volver a buscar.',
+  vacuumTip: 'Para usar YouTube con un mando, instala la app gratuita VacuumTube desde Flathub (búscala en Discover o mira flathub.org/apps/rocks.shy.VacuumTube). El mosaico de YouTube la abre cuando ya está instalada.',
   streamingNote: 'Las apps de streaming se abren a pantalla completa en el navegador. La calidad de imagen es la que cada servicio permite en un navegador de Linux, a menudo menor que en la app de un televisor.',
   simulated: 'Equipo simulado',
   srcSteam: 'Steam', srcShortcut: 'No de Steam', srcHeroic: 'Epic y GOG', srcLutris: 'Lutris', srcRetroarch: 'RetroArch', srcService: 'Streaming', srcFlatpak: 'App',

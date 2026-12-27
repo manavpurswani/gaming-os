@@ -359,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
                 "cec": devices.cec_backend(),
                 "remote_url": f"http://{lan_ip()}:{a.port}/remote",
                 "phones": a.phones(),
+                "vacuumtube": library._flatpak_has(library.VACUUMTUBE),
             }
             if self.local:
                 data["pin"] = a.cfg["pin"]

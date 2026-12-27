@@ -28,6 +28,7 @@ export interface State {
   cec: string | null;
   remote_url: string;
   phones: number;
+  vacuumtube?: boolean;
   pin?: string;
 }
 interface Library {

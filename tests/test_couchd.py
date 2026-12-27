@@ -336,6 +336,21 @@ class SimScanTests(unittest.TestCase):
         self.assertIn("systemctl suspend", calls)
         self.assertTrue(any(c.endswith("--to 0 --standby") for c in calls))
 
+    def test_youtube_opens_the_tv_interface_or_vacuumtube_when_installed(self):
+        yt = next(i for i in library.scan({"services": ["youtube"], "browser": "auto"}) if i.id == "service:youtube")
+        self.assertIn("--app=https://www.youtube.com/tv", yt.launch)
+        self.assertTrue(any(a.startswith("--user-agent=") for a in yt.launch))  # the TV page only opens for a TV
+        tsv = SimWorld.world / "flatpaks.tsv"
+        before = tsv.read_text()
+        tsv.write_text(before + f"{library.VACUUMTUBE}\tVacuumTube\n")
+        try:
+            items = library.scan({"services": ["youtube", "netflix"], "browser": "auto"})
+            yt2 = next(i for i in items if i.id == "service:youtube")
+            self.assertEqual(yt2.launch, ["flatpak", "run", library.VACUUMTUBE])
+            self.assertNotIn(f"flatpak:{library.VACUUMTUBE}", [i.id for i in items])  # one YouTube tile, not two
+        finally:
+            tsv.write_text(before)
+
     def test_a_simulated_box_never_uses_the_real_systemctl(self):
         old = os.environ["PATH"]
         os.environ["PATH"] = "/usr/bin:/bin"

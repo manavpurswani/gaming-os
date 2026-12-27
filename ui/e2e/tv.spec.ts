@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { calls, closeAll, focusedItem, openTv, press, reset } from './helpers';
 
 test.beforeEach(async ({ request }) => reset(request));
@@ -35,6 +37,34 @@ test('streaming opens in the browser full screen', async ({ browser, request }) 
   await press(tv, 'Enter');
   await expect(tv.getByText('It opens in a moment.')).toBeVisible();
   await expect.poll(async () => (await calls(request)).some((c) => c.includes('--app=https://www.netflix.com/browse') && c.includes('--kiosk'))).toBe(true);
+});
+
+test('YouTube opens its TV interface in the browser, and Settings suggests VacuumTube', async ({ browser, request }) => {
+  const tv = await openTv(browser);
+  await tv.locator('[data-item="service:youtube"]').first().focus();
+  await press(tv, 'Enter');
+  await expect.poll(async () => (await calls(request)).some((c) => c.includes('--app=https://www.youtube.com/tv') && c.includes('--user-agent='))).toBe(true);
+  await press(tv, 'Escape', 'F1');
+  await expect(tv.getByText(/install the free VacuumTube app from Flathub/)).toBeVisible();
+});
+
+test('with VacuumTube installed, the YouTube tile opens it instead', async ({ browser, request }) => {
+  const tsv = join(process.env.COUCH_E2E_DIR!, 'flatpaks.tsv');
+  const before = readFileSync(tsv, 'utf8');
+  writeFileSync(tsv, before + 'rocks.shy.VacuumTube\tVacuumTube\n');
+  try {
+    await request.post('/api/rescan', { data: {} });
+    const tv = await openTv(browser);
+    await expect(tv.locator('[data-item="flatpak:rocks.shy.VacuumTube"]')).toHaveCount(0); // one YouTube tile, not two
+    await tv.locator('[data-item="service:youtube"]').first().focus();
+    await press(tv, 'Enter');
+    await expect.poll(async () => (await calls(request)).at(-1)).toBe('flatpak run rocks.shy.VacuumTube');
+    await press(tv, 'Escape', 'F1');
+    await expect(tv.getByText(/install the free VacuumTube app/)).toHaveCount(0);
+  } finally {
+    writeFileSync(tsv, before);
+    await request.post('/api/rescan', { data: {} });
+  }
 });
 
 test('favourite with F, then hide from Options and bring it back from Settings', async ({ browser }) => {

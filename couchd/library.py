@@ -431,6 +431,9 @@ def browser_launch(url: str, choice: str = "auto", tv_ua: bool = False) -> list:
     return [*base, f"--app={url}", "--kiosk", "--start-fullscreen", "--no-first-run", *extra]
 
 
+VACUUMTUBE = "rocks.shy.VacuumTube"  # MIT, on Flathub: YouTube's TV interface as an app, with controller support
+
+
 def service_items(enabled: list[str], browser: str) -> list[Item]:
     out = []
     for sid in enabled:
@@ -439,6 +442,11 @@ def service_items(enabled: list[str], browser: str) -> list[Item]:
         name, kind, url, color = SERVICES[sid]
         if sid == "spotify" and _flatpak_has("com.spotify.Client"):
             continue  # the native app is listed from flatpak instead
+        if sid == "youtube" and _flatpak_has(VACUUMTUBE):
+            # A dedicated app beats a browser told to look like a TV: it's made for this and handles controllers itself.
+            out.append(Item(f"service:{sid}", kind, "service", name, color=color, launch=["flatpak", "run", VACUUMTUBE]))
+            continue
+        # Otherwise YouTube's own TV interface, which only opens for browsers that say they're a TV.
         out.append(Item(f"service:{sid}", kind, "service", name, color=color, launch=browser_launch(url, browser, tv_ua=sid == "youtube")))
     return out
 
@@ -458,8 +466,12 @@ def scan(cfg: dict) -> list[Item]:
     global _flatpak_cache
     _flatpak_cache = None
     items = steam_games() + heroic_games() + lutris_games() + retroarch_games()
-    items += service_items(cfg.get("services", []), cfg.get("browser", "auto"))
-    items += flatpak_items()
+    services = service_items(cfg.get("services", []), cfg.get("browser", "auto"))
+    items += services
+    flatpaks = flatpak_items()
+    if any(s.id == "service:youtube" and s.launch[:2] == ["flatpak", "run"] for s in services):
+        flatpaks = [f for f in flatpaks if f.id != f"flatpak:{VACUUMTUBE}"]  # the YouTube tile already opens it
+    items += flatpaks
     return _dedupe(items)
 
 
