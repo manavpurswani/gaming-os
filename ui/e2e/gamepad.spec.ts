@@ -11,13 +11,15 @@ const FAKE_PAD = () => {
   navigator.getGamepads = () => [pad as unknown as Gamepad];
 };
 
-// Hold a button for a few animation frames (Couch polls the pad once a frame), then let go.
+// Press a button, let Couch's once-a-frame poll see it for two frames, then let go. It all runs inside the
+// page so a slow test runner can't stretch the press past the 380 ms hold that starts key repeat.
 async function tap(page: Page, button: number) {
-  const frames = (n: number) => page.evaluate((k) => new Promise<void>((done) => { const step = (i: number) => (i ? requestAnimationFrame(() => step(i - 1)) : done()); step(k); }), n);
-  await page.evaluate((b) => ((window as unknown as { __pad: { buttons: { pressed: boolean }[] } }).__pad.buttons[b].pressed = true), button);
-  await frames(4);
-  await page.evaluate((b) => ((window as unknown as { __pad: { buttons: { pressed: boolean }[] } }).__pad.buttons[b].pressed = false), button);
-  await frames(4);
+  await page.evaluate((b) => new Promise<void>((done) => {
+    const pad = (window as unknown as { __pad: { buttons: { pressed: boolean }[] } }).__pad;
+    const after = (n: number, then: () => void) => (n ? requestAnimationFrame(() => after(n - 1, then)) : then());
+    pad.buttons[b].pressed = true;
+    after(2, () => { pad.buttons[b].pressed = false; after(2, done); });
+  }), button);
 }
 
 test('a PlayStation controller: d-pad moves, bumpers change section, Cross opens, hints show its buttons', async ({ browser, request }) => {
