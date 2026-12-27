@@ -97,7 +97,8 @@ cd ui && npm run build                                 # writes the UI into couc
 - Everything runs on the box. No accounts, no telemetry.
 - Phones on your network can only control the box after entering the PIN on the TV. Change the PIN in Settings to unpair every phone.
 - The parent PIN for kid profiles is kept on the box and never sent to the screen or to phones. Five wrong tries lock it for a minute.
-- The TMDB key and PINs live in `~/.config/couch/config.json`. Searches for where-to-watch go to api.themoviedb.org; nothing else leaves the box.
+- The TMDB key and PINs live in `~/.config/couch/config.json`, readable only by your user.
+- What leaves the box, and only when you use it: where-to-watch searches go to api.themoviedb.org with your own TMDB key, and the posters load from image.tmdb.org. Cover art for Epic and GOG games loads from the addresses Heroic saved. Checking for updates talks to GitHub. Streaming tiles open the service's own website, under its own terms and privacy policy. Nothing else is sent anywhere, and the author of Couch runs no server that receives anything.
 
 ## Not affiliated
 
@@ -105,4 +106,4 @@ Couch isn't affiliated with Valve, Steam, Epic, GOG, TMDB, JustWatch or any stre
 
 ## Licence
 
-MIT
+MIT. The UI bundles React and React DOM (MIT), Framer Motion (MIT), qrcode (MIT), and the Plus Jakarta Sans and JetBrains Mono fonts (SIL Open Font License 1.1) through Fontsource. The TMDB logo is used under TMDB's attribution rules. The games and art in the simulated box are invented for testing.
