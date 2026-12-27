@@ -98,7 +98,7 @@ cd ui && npm run build                                 # writes the UI into couc
 - Phones on your network can only control the box after entering the PIN on the TV. Change the PIN in Settings to unpair every phone.
 - The parent PIN for kid profiles is kept on the box and never sent to the screen or to phones. Five wrong tries lock it for a minute.
 - The TMDB key and PINs live in `~/.config/couch/config.json`, readable only by your user.
-- What leaves the box, and only when you use it: where-to-watch searches go to api.themoviedb.org with your own TMDB key, and the posters load from image.tmdb.org. Cover art for Epic and GOG games loads from the addresses Heroic saved. Checking for updates talks to GitHub. Streaming tiles open the service's own website, under its own terms and privacy policy. Nothing else is sent anywhere, and the author of Couch runs no server that receives anything.
+- What leaves the box, and only when you use it: where-to-watch searches go to api.themoviedb.org with your own TMDB key, and the posters load from image.tmdb.org. Cover art for Steam games that Steam hasn't saved on the PC loads from Steam's image server, and Epic and GOG art from the addresses Heroic saved. Checking for updates talks to GitHub. Streaming tiles open the service's own website, under its own terms and privacy policy. Nothing else is sent anywhere, and the author of Couch runs no server that receives anything.
 
 ## Not affiliated
 
