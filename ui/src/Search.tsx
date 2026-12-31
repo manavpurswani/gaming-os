@@ -68,7 +68,7 @@ export function Search({ items, onOpen, query, setQuery, kid = false }: { items:
         </div>
         <p className="mt-[0.8rem] text-[0.95rem] text-muted">{t('phoneTyping')}</p>
       </div>
-      <div className="no-scrollbar min-w-0 overflow-y-auto pb-[5rem]" aria-live="polite">
+      <div className="no-scrollbar min-w-0 overflow-y-auto pb-[1.5rem]" aria-live="polite">
         {!q && <p className="mt-[0.4rem] max-w-[34rem] text-[1.5rem] leading-snug text-muted">{t('searchIntro')}</p>}
         {q && (
           <>

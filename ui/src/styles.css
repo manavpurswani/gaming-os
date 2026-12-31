@@ -41,7 +41,8 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font-san
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
 /* Scrolling to the focused tile keeps it clear of the button hints and the screen edges (overscan). */
-main { scroll-padding: 1.2rem 0 5rem; mask-image: linear-gradient(to bottom, transparent 0, #000 1.1rem); }
+/* The list ends above the hint bar. The fade at the bottom says there's more below without leaving half a row of text to read. */
+main { scroll-padding: 1.2rem 0 2.4rem; mask-image: linear-gradient(to bottom, transparent 0, #000 1.1rem, #000 calc(100% - 2.2rem), transparent 100%); }
 [data-row] { scroll-padding-inline: 3.5rem; }
 
 /* One focus language for every focusable thing: a bright ring, and tiles lift a little. */

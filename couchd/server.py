@@ -89,6 +89,7 @@ class App:
         self.tv_front = False  # is Couch's own screen in front on the TV (so typed text can go to it)?
         self.lock = threading.Lock()
         self.port = self.cfg["port"]  # the port actually served, set by serve()
+        self.host = "0.0.0.0"  # the address served, set by serve()
         self.rescan()
         threading.Thread(target=self._rescan_loop, daemon=True).start()
 
@@ -357,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
                 "settings": config.public(a.cfg),
                 "input": a.input.available,
                 "cec": devices.cec_backend(),
-                "remote_url": f"http://{lan_ip()}:{a.port}/remote",
+                "remote_url": remote_url(a.host, a.port),
                 "phones": a.phones(),
                 "vacuumtube": library._flatpak_has(library.VACUUMTUBE),
             }
@@ -578,14 +579,26 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def remote_url(host: str, port: int) -> str:
+    """Where phones should go. Bound to loopback only (the simulated box), phones on the network can't reach it, so say so honestly."""
+    return f"http://{'127.0.0.1' if host in LOOPBACK else lan_ip()}:{port}/remote"
+
+
 def serve(port: int | None = None, host: str = "0.0.0.0"):
     global APP
     APP = App()
     port = port or APP.cfg["port"]
     APP.port = port
+    APP.host = host
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
-    log.info("Couch %s on http://%s:%s (TV) and http://%s:%s/remote (phones)", config.VERSION, "localhost", port, lan_ip(), port)
+    if host in LOOPBACK:
+        log.info("Couch %s on http://127.0.0.1:%s (TV) and http://127.0.0.1:%s/remote (phone remote, this computer only: bound to %s, so phones on the network can't connect)", config.VERSION, port, port, host)
+    else:
+        log.info("Couch %s on http://localhost:%s (TV) and http://%s:%s/remote (phones)", config.VERSION, port, lan_ip(), port)
     if not APP.input.available:
         log.warning("Phone controller is in log-only mode: /dev/uinput isn't writable. Run install.sh to add the udev rule.")
     try:

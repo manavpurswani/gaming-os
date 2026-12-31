@@ -390,6 +390,11 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(any(i["title"] == "Lantern Drift" for i in lib["items"]))
         self.assertTrue(all("launch" not in i and "art_path" not in i for i in lib["items"]))
 
+    def test_loopback_only_server_does_not_advertise_a_lan_address(self):
+        self.assertEqual(server.remote_url("127.0.0.1", 4450), "http://127.0.0.1:4450/remote")
+        with mock.patch.object(server, "lan_ip", return_value="192.168.1.20"):
+            self.assertEqual(server.remote_url("0.0.0.0", 7788), "http://192.168.1.20:7788/remote")
+
     def test_launch_records_recent(self):
         self.req("/api/launch", {"id": "steam:3900030"})
         self.assertEqual(self.req("/api/library")["recent"][0]["id"], "steam:3900030")

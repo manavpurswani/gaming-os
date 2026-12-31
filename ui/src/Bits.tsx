@@ -24,10 +24,11 @@ export function Glyph({ kind, action }: { kind: PadKind; action: Action }) {
 
 const HINT_KEY: Record<Action, Key> = { open: 'hintOpen', back: 'hintBack', fav: 'hintFavourite', search: 'hintSearch', options: 'hintOptions', settings: 'hintSettings', sections: 'hintSections' };
 
-export function Hints({ kind, actions }: { kind: PadKind; actions: Action[] }) {
+/** The button hints. A solid bar in the page's flow, so the rows above it end where it starts and nothing shows through. */
+export function Hints({ kind, actions, floating }: { kind: PadKind; actions: Action[]; floating?: boolean }) {
   const t = useT();
   return (
-    <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex h-[3.4rem] items-center gap-[1.6rem] border-t border-line/60 bg-ground/95 px-[3.5rem] text-[0.95rem] text-muted">
+    <footer className={`pointer-events-none z-10 flex h-[3.4rem] shrink-0 items-center gap-[1.6rem] border-t border-line/60 bg-ground px-[3.5rem] text-[0.95rem] text-muted ${floating ? 'fixed inset-x-0 bottom-0' : 'relative'}`}>
       {actions.map((a) => (
         <span key={a} className="flex items-center gap-[0.5rem]">
           <Glyph kind={kind} action={a} />

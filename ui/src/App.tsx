@@ -377,7 +377,7 @@ export function TV() {
             setView('home');
           }}
         />
-        <Hints kind={kind} actions={['open']} />
+        <Hints kind={kind} actions={['open']} floating />
       </LangContext.Provider>
     );
   }
@@ -426,7 +426,7 @@ export function TV() {
         </header>
 
         {(view === 'home' || view === 'games' || view === 'watch') && <div className="relative"><Marquee item={focused} lang={lang} /></div>}
-        <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-[4.5rem]">
+        <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto pb-[1.5rem]">
           <h1 className="sr-only">{t(tabs.find(([v]) => v === view)?.[1] ?? 'home')}</h1>
           {!lib && (
             <div className="px-[3.5rem]" aria-busy="true">
