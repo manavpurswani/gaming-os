@@ -6,3 +6,4 @@ __pycache__/
 *.tsbuildinfo
 ui/test-results/
 ui/playwright-report/
+.art-cache/

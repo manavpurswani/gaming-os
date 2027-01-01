@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/manavpurswani/gaming-os/main/instal
 | Piece | What it does |
 |---|---|
 | `couchd/` | A small server in Python 3, standard library only (SteamOS and Bazzite ship Python; nothing to `pip install`). |
-| Library scanners | Steam games and play history, non-Steam shortcuts, Heroic (Epic, GOG), Lutris, RetroArch playlists, Flatpak apps, with cover art from each (Steam grid art, Lutris covers, RetroArch thumbnails, app icons). Read-only. |
+| Library scanners | Steam games and play history, non-Steam shortcuts, Heroic (Epic, GOG), Lutris, RetroArch playlists, Flatpak apps, with art from each: for Steam games the capsule, the wide hero and the transparent logo that Steam keeps (or your own grid art), plus play time; covers from Lutris; box art and screenshots from RetroArch; app icons. Read-only. |
 | Home screen | Continue, Favourites, Watch, Games, Music and Apps rows; a games grid filtered by store; per-profile favourites and recents; hide anything from Options. Readable from the couch: sizes follow the screen, with a larger-text setting. English and Spanish. Dims to a moving clock when idle, to spare OLED TVs. |
 | Controller navigation | Arrow keys, TV remotes (which send arrow keys) and any gamepad through the browser's Gamepad API. A opens, B goes back, X favourites, Y searches, View opens Options, Start opens Settings, bumpers change section. Button hints on screen match your controller (Xbox, PlayStation, Nintendo or keyboard). |
 | Phone | `http://<box>:7788/remote`, paired with a 6-digit PIN shown on the TV. Gamepad (two sticks, ABXY, d-pad, bumpers, triggers), remote (d-pad, OK, Back, Home, volume), keyboard and touchpad. Up to four phones each get their own virtual Xbox 360-style pad through Linux `uinput` (Player 1 to 4), so Steam Input and games see four controllers. Text typed on the phone goes straight into Couch's own boxes, accents included; in games it types on a US layout. |
@@ -91,7 +91,7 @@ cd ui && npm run build                                 # writes the UI into couc
 
 ### The simulated box
 
-`python3 -m couchd sim` builds a pretend living-room PC in a temporary folder and runs the real server against it: Steam (two library folders, play history, a Steam ROM Manager shortcut with grid art), Heroic, Lutris, RetroArch playlists and Flatpak apps, all with invented games and cover art. `steam`, `flatpak`, `systemctl`, `cec-ctl` and the rest are stand-ins that only write what they were asked to do into `calls.log`, and phone input goes to logging devices. It never touches your real home folder or system, and it listens on 127.0.0.1 only. Options: `--port`, `--dir`, `--fresh`.
+`python3 -m couchd sim` builds a pretend living-room PC in a temporary folder and runs the real server against it: Steam (two library folders, play history, a Steam ROM Manager shortcut with grid art), Heroic, Lutris, RetroArch playlists and Flatpak apps, all with invented games. Each game has a capsule, a hero and a logo laid out the way Steam keeps them. `steam`, `flatpak`, `systemctl`, `cec-ctl` and the rest are stand-ins that only write what they were asked to do into `calls.log`, and phone input goes to logging devices. It never touches your real home folder or system, and it listens on 127.0.0.1 only. Options: `--port`, `--dir`, `--fresh`.
 
 ## Privacy and security
 
@@ -107,4 +107,4 @@ Couch isn't affiliated with Valve, Steam, Epic, GOG, TMDB, JustWatch or any stre
 
 ## Licence
 
-MIT. The UI bundles React and React DOM (MIT), Framer Motion (MIT), qrcode (MIT), and the Plus Jakarta Sans and JetBrains Mono fonts (SIL Open Font License 1.1) through Fontsource. The TMDB logo is used under TMDB's attribution rules. The games and art in the simulated box are invented for testing.
+MIT. The UI bundles React and React DOM (MIT), Framer Motion (MIT), qrcode (MIT), and the Plus Jakarta Sans and JetBrains Mono fonts (SIL Open Font License 1.1) through Fontsource. The TMDB logo is used under TMDB's attribution rules. The games in the simulated box are invented for testing. Their art (`couchd/sim_assets/art`, made by `ui/scripts/make_art.mjs`) is built from 360° photos by [Poly Haven](https://polyhaven.com/license), released as CC0, with logos set in fonts under the SIL Open Font License 1.1 (Cinzel, Comfortaa, Bebas Neue, Playfair Display, Pacifico, Racing Sans One, IM Fell English SC, Orbitron, Fredoka, Lilita One, Black Ops One, Russo One, Bungee, Press Start 2P, Righteous, through Fontsource dev dependencies). The Playwright test tools are Apache-2.0 and axe-core is MPL-2.0; they are only used for testing.

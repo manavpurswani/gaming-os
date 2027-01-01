@@ -39,11 +39,17 @@ class Item:
     note: str = ""
     art_path: str = ""  # local cover file, served by /api/art; never shown to the UI
     art_style: str = ""  # "" for cover art that fills the tile, "icon" for an app icon shown small
+    hero: str = ""  # wide backdrop art with no text in it (Steam's library hero), URL like art
+    logo: str = ""  # the game's logo on a transparent background, URL like art
+    playtime: int = 0  # minutes, when the store records it
+    hero_path: str = ""  # local files, served by /api/art; never shown to the UI
+    logo_path: str = ""
 
     def public(self) -> dict:
         d = asdict(self)
         d.pop("launch")
-        d.pop("art_path")
+        for k in ("art_path", "hero_path", "logo_path"):
+            d.pop(k)
         return d
 
     def with_art(self, path: Path | None) -> "Item":
@@ -53,6 +59,15 @@ class Item:
             self.art = f"/api/art?id={urllib.parse.quote(self.id, safe='')}"
         return self
 
+    def with_hero_logo(self, hero: Path | None, logo: Path | None) -> "Item":
+        """Local hero and logo files, when the store keeps them."""
+        q = urllib.parse.quote(self.id, safe="")
+        if hero:
+            self.hero_path, self.hero = str(hero), f"/api/art?id={q}&kind=hero"
+        if logo:
+            self.logo_path, self.logo = str(logo), f"/api/art?id={q}&kind=logo"
+        return self
+
 
 # Steam tools that show up as "installed apps" but aren't games.
 STEAM_TOOLS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common Redistributables|SteamVR|Steam Audio)", re.I)
@@ -60,10 +75,22 @@ STEAM_TOOLS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common Redist
 
 # ---------- Steam ----------
 
-def grid_art(root: Path, appid: str | int) -> Path | None:
-    """userdata/<user>/config/grid/<appid>p.png: portrait art set in Steam, or by Steam ROM Manager for emulated games."""
+def grid_art(root: Path, appid: str | int, suffix: str = "p") -> Path | None:
+    """userdata/<user>/config/grid/<appid>p.png: art set in Steam, or by Steam ROM Manager for emulated games.
+    The suffix picks the piece: "p" portrait capsule, "_hero" the wide hero, "_logo" the logo."""
     for ext in ("png", "jpg", "jpeg", "webp"):
-        hits = glob.glob(str(root / f"userdata/*/config/grid/{appid}p.{ext}"))
+        hits = glob.glob(str(root / f"userdata/*/config/grid/{appid}{suffix}.{ext}"))
+        if hits:
+            return Path(hits[0])
+    return None
+
+
+def _cached(root: Path, appid: str, name: str) -> Path | None:
+    """Steam's own art cache. Older clients keep <appid>_<name>, newer ones <appid>/<name> or <appid>/<hash>/<name>."""
+    cache = root / "appcache/librarycache"
+    stem, ext = name.rsplit(".", 1)
+    for pattern in (f"{appid}/{name}", f"{appid}/*/{name}", f"{appid}_{name}", f"{appid}_{stem}.{'png' if ext == 'jpg' else ext}"):
+        hits = glob.glob(str(cache / pattern))
         if hits:
             return Path(hits[0])
     return None
@@ -103,7 +130,13 @@ def steam_library_paths(root: Path) -> list[Path]:
 
 def steam_last_played(root: Path) -> dict[str, int]:
     """appid -> LastPlayed, from the most recently used Steam account on this machine."""
+    return steam_play_stats(root)[0]
+
+
+def steam_play_stats(root: Path) -> tuple[dict[str, int], dict[str, int]]:
+    """(appid -> LastPlayed, appid -> Playtime in minutes), from localconfig.vdf of each account on this machine."""
     best: dict[str, int] = {}
+    minutes: dict[str, int] = {}
     for cfg in glob.glob(str(root / "userdata/*/config/localconfig.vdf")):
         try:
             data = vdf.loads(Path(cfg).read_text(errors="replace"))
@@ -111,9 +144,13 @@ def steam_last_played(root: Path) -> dict[str, int]:
             continue
         apps = vdf.get_ci(data, "UserLocalConfigStore", "Software", "Valve", "Steam", "apps") or vdf.get_ci(data, "UserLocalConfigStore", "Software", "Valve", "Steam", "Apps") or {}
         for appid, info in apps.items():
-            if isinstance(info, dict) and str(info.get("LastPlayed", "0")).isdigit():
+            if not isinstance(info, dict):
+                continue
+            if str(info.get("LastPlayed", "0")).isdigit():
                 best[appid] = max(best.get(appid, 0), int(info["LastPlayed"]))
-    return best
+            if str(info.get("Playtime", "0")).isdigit():
+                minutes[appid] = max(minutes.get(appid, 0), int(info.get("Playtime", 0)))
+    return best, minutes
 
 
 def steam_art(root: Path, appid: str) -> Path | None:
@@ -121,12 +158,14 @@ def steam_art(root: Path, appid: str) -> Path | None:
     grid = grid_art(root, appid)
     if grid:
         return grid
-    cache = root / "appcache/librarycache"
-    for pattern in (f"{appid}/library_600x900.jpg", f"{appid}/*/library_600x900.jpg", f"{appid}_library_600x900.jpg"):
-        hits = glob.glob(str(cache / pattern))
-        if hits:
-            return Path(hits[0])
-    return None
+    return _cached(root, appid, "library_600x900.jpg")
+
+
+def steam_hero_logo(root: Path, appid: str) -> tuple[Path | None, Path | None]:
+    """The wide hero and the transparent logo: the user's grid choices first, then Steam's cache."""
+    hero = grid_art(root, appid, "_hero") or _cached(root, appid, "library_hero.jpg")
+    logo = grid_art(root, appid, "_logo") or _cached(root, appid, "logo.png")
+    return hero, logo
 
 
 def steam_command(url: str) -> list:
@@ -140,7 +179,7 @@ def steam_command(url: str) -> list:
 def steam_games() -> list[Item]:
     items: list[Item] = []
     for root in steam_roots():
-        played = steam_last_played(root)
+        played, minutes = steam_play_stats(root)
         for lib in steam_library_paths(root):
             for acf in glob.glob(str(lib / "steamapps/appmanifest_*.acf")):
                 try:
@@ -150,8 +189,10 @@ def steam_games() -> list[Item]:
                 appid, name = str(st.get("appid", "")), st.get("name", "")
                 if not appid or not name or STEAM_TOOLS.match(name):
                     continue
-                it = Item(f"steam:{appid}", "game", "steam", name, art=f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg", last_played=played.get(appid, 0), launch=steam_command(f"steam://rungameid/{appid}"))
-                items.append(it.with_art(steam_art(root, appid)))
+                cdn = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}"
+                it = Item(f"steam:{appid}", "game", "steam", name, art=f"{cdn}/library_600x900.jpg", hero=f"{cdn}/library_hero.jpg", logo=f"{cdn}/logo.png",
+                          last_played=played.get(appid, 0), playtime=minutes.get(appid, 0), launch=steam_command(f"steam://rungameid/{appid}"))
+                items.append(it.with_art(steam_art(root, appid)).with_hero_logo(*steam_hero_logo(root, appid)))
         items.extend(steam_shortcuts(root, played))
     return _dedupe(items)
 
@@ -175,7 +216,7 @@ def steam_shortcuts(root: Path, played: dict[str, int]) -> list[Item]:
             gid = vdf.shortcut_rungameid(int(appid))
             short = int(appid) & 0xFFFFFFFF
             it = Item(f"shortcut:{short}", "game", "shortcut", name, color="#3a3f4b", last_played=int(vdf.get_ci(sc, "LastPlayTime") or 0), launch=steam_command(f"steam://rungameid/{gid}"))
-            out.append(it.with_art(grid_art(root, short)))
+            out.append(it.with_art(grid_art(root, short)).with_hero_logo(grid_art(root, short, "_hero"), grid_art(root, short, "_logo")))
     return out
 
 
@@ -294,9 +335,11 @@ def retroarch_games() -> list[Item]:
                 core = core if core and core != "DETECT" else default_core
                 argv = [*prefix, "-L", core, rom] if core and core != "DETECT" else [*prefix, rom]
                 key = hashlib.sha1(f"{lpl.name}|{rom}".encode()).hexdigest()[:12]
-                thumb = cfg / "thumbnails" / system / "Named_Boxarts" / f"{thumb_name(label)}.png"
+                thumbs = cfg / "thumbnails" / system
+                box, snap = thumbs / "Named_Boxarts" / f"{thumb_name(label)}.png", thumbs / "Named_Snaps" / f"{thumb_name(label)}.png"
                 it = Item(f"retroarch:{key}", "game", "retroarch", label, color="#25304a", launch=argv, note=system)
-                items.append(it.with_art(thumb if thumb.is_file() else None))
+                # A screenshot of the game makes a fine backdrop; RetroArch has no logos.
+                items.append(it.with_art(box if box.is_file() else None).with_hero_logo(snap if snap.is_file() else None, None))
     return items
 
 

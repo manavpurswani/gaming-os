@@ -25,23 +25,23 @@ from pathlib import Path
 
 from . import vdf
 
-ASSETS = Path(__file__).resolve().parent / "sim_assets"
+ASSETS = Path(__file__).resolve().parent / "sim_assets"  # art made by ui/scripts/make_art.mjs
 STEAM_USER = "10000001"
 
-# appid, title, cover, hours since last played (None = never)
+# appid, title, art folder, hours since last played (None = never), minutes played
 STEAM_GAMES = [
-    ("3900010", "Lantern Drift", "lantern-drift", 2),
-    ("3900020", "Orbit Garden", "orbit-garden", 26),
-    ("3900030", "Tidebreaker", "tidebreaker", None),
-    ("3900040", "Kettle & Crown", "kettle-and-crown", 200),
-    ("3900050", "Night Shift Diner", "night-shift-diner", None),
-    ("3900060", "Pocket Rally", "pocket-rally", 50),
-    ("3900070", "Hollow Pines", "hollow-pines", None),
-    ("3900080", "Starfold Tactics", "starfold-tactics", 700),
-    ("3900090", "Mossy Kingdom", "mossy-kingdom", 5),
-    ("3900100", "Bubble Bakers", "bubble-bakers", 30),
-    ("3900110", "Iron Meadow", "iron-meadow", None),
-    ("3900120", "Skyline Sprint", "skyline-sprint", 1500),
+    ("3900010", "Lantern Drift", "lantern-drift", 2, 2870),
+    ("3900020", "Orbit Garden", "orbit-garden", 26, 615),
+    ("3900030", "Tidebreaker", "tidebreaker", None, 0),
+    ("3900040", "Kettle & Crown", "kettle-and-crown", 200, 1340),
+    ("3900050", "Night Shift Diner", "night-shift-diner", None, 0),
+    ("3900060", "Pocket Rally", "pocket-rally", 50, 95),
+    ("3900070", "Hollow Pines", "hollow-pines", None, 0),
+    ("3900080", "Starfold Tactics", "starfold-tactics", 700, 7410),
+    ("3900090", "Mossy Kingdom", "mossy-kingdom", 5, 480),
+    ("3900100", "Bubble Bakers", "bubble-bakers", 30, 212),
+    ("3900110", "Iron Meadow", "iron-meadow", None, 0),
+    ("3900120", "Skyline Sprint", "skyline-sprint", 1500, 33),
 ]
 STEAM_TOOLS = [("1493710", "Proton Experimental"), ("1628350", "Steam Linux Runtime 3.0 (sniper)")]
 
@@ -77,9 +77,10 @@ def _write(path: Path, data: str | bytes) -> None:
         path.write_text(data)
 
 
-def _cover(name: str, dest: Path) -> None:
+def _cover(name: str, dest: Path, piece: str = "capsule.jpg") -> None:
+    """Copies one piece of a game's art (capsule.jpg, hero.jpg or logo.png) to where a launcher keeps it."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ASSETS / "covers" / f"{name}.jpg", dest)
+    shutil.copyfile(ASSETS / "art" / name / piece, dest)
 
 
 def build(world: Path, now: int | None = None) -> Path:
@@ -91,16 +92,20 @@ def build(world: Path, now: int | None = None) -> Path:
     # Steam: two library folders (internal drive and an SD card), manifests, art, play history.
     sd = home / "sdcard"
     _write(steam / "steamapps/libraryfolders.vdf", f'"libraryfolders"\n{{\n "0" {{ "path" "{steam}" }}\n "1" {{ "path" "{sd}" }}\n}}\n')
-    played = {}
-    for i, (appid, title, cover, hours) in enumerate(STEAM_GAMES):
+    played, minutes = {}, {}
+    for i, (appid, title, cover, hours, mins) in enumerate(STEAM_GAMES):
         lib = sd if i % 4 == 3 else steam
         _write(lib / f"steamapps/appmanifest_{appid}.acf", f'"AppState"\n{{\n "appid" "{appid}"\n "name" "{title}"\n "StateFlags" "4"\n}}\n')
-        _cover(cover, steam / f"appcache/librarycache/{appid}/library_600x900.jpg")
+        cache = steam / f"appcache/librarycache/{appid}"
+        _cover(cover, cache / "library_600x900.jpg")
+        _cover(cover, cache / "library_hero.jpg", "hero.jpg")
+        _cover(cover, cache / "logo.png", "logo.png")
         if hours is not None:
             played[appid] = now - hours * 3600
+            minutes[appid] = mins
     for appid, title in STEAM_TOOLS:
         _write(steam / f"steamapps/appmanifest_{appid}.acf", f'"AppState" {{ "appid" "{appid}" "name" "{title}" }}\n')
-    apps = "\n".join(f'     "{a}" {{ "LastPlayed" "{t}" }}' for a, t in played.items())
+    apps = "\n".join(f'     "{a}" {{ "LastPlayed" "{t}" "Playtime" "{minutes[a]}" }}' for a, t in played.items())
     cfg = steam / f"userdata/{STEAM_USER}/config"
     _write(cfg / "localconfig.vdf", f'"UserLocalConfigStore"\n{{\n "Software" {{ "Valve" {{ "Steam" {{ "apps"\n {{\n{apps}\n }} }} }} }}\n}}\n')
 
@@ -113,6 +118,8 @@ def build(world: Path, now: int | None = None) -> Path:
     }
     _write(cfg / "shortcuts.vdf", vdf.binary_dumps({"shortcuts": shortcuts}))
     _cover("comet-quest", cfg / f"grid/{comet & 0xFFFFFFFF}p.jpg")
+    _cover("comet-quest", cfg / f"grid/{comet & 0xFFFFFFFF}_hero.jpg", "hero.jpg")
+    _cover("comet-quest", cfg / f"grid/{comet & 0xFFFFFFFF}_logo.png", "logo.png")
 
     # Heroic (Epic and GOG). Cover art there is remote, so offline it falls back to a coloured tile.
     heroic = home / ".config/heroic"
@@ -143,8 +150,9 @@ def build(world: Path, now: int | None = None) -> Path:
             {"path": "/home/you/roms/space-mole.gb", "label": "Space Mole: Deep Dig", "core_path": core, "core_name": "Sim", "crc32": "00000000|crc", "db_name": "Handheld Homebrew.lpl"},
         ],
     }, indent=1))
-    _cover("pixel-knight", ra / "thumbnails/Handheld Homebrew/Named_Boxarts/Pixel Knight.png")
-    _cover("space-mole", ra / "thumbnails/Handheld Homebrew/Named_Boxarts/Space Mole_ Deep Dig.png")
+    for name, label in (("pixel-knight", "Pixel Knight"), ("space-mole", "Space Mole_ Deep Dig")):
+        _cover(name, ra / f"thumbnails/Handheld Homebrew/Named_Boxarts/{label}.png")
+        _cover(name, ra / f"thumbnails/Handheld Homebrew/Named_Snaps/{label}.png", "hero.jpg")
 
     # Flatpak app icons: plain made-up marks, not the apps' real logos.
     icons = home / ".local/share/flatpak/exports/share/icons/hicolor/scalable/apps"

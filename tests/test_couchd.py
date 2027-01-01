@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -312,6 +313,17 @@ class SimScanTests(unittest.TestCase):
         self.assertNotIn("art_path", self.items["Lantern Drift"].public())
         self.assertEqual(self.items["ES-DE"].art, "")
 
+    def test_hero_logo_and_playtime_like_a_steam_library(self):
+        ld = self.items["Lantern Drift"]
+        self.assertTrue(ld.hero.endswith("&kind=hero") and Path(ld.hero_path).name == "library_hero.jpg")
+        self.assertTrue(ld.logo.endswith("&kind=logo") and Path(ld.logo_path).name == "logo.png")
+        self.assertEqual(ld.playtime, 2870)
+        self.assertTrue(self.items["Comet Quest"].hero_path.endswith("_hero.jpg"))  # grid art for a non-Steam game
+        self.assertTrue(self.items["Pixel Knight"].hero_path.endswith(".png") and not self.items["Pixel Knight"].logo)  # a RetroArch snap, no logo
+        self.assertEqual(self.items["Brick Bandits"].hero, "")  # Lutris keeps covers only
+        pub = ld.public()
+        self.assertFalse({"hero_path", "logo_path", "art_path"} & pub.keys())
+
     def test_retroarch_uses_the_playlist_default_core_for_detect(self):
         argv = self.items["Pixel Knight"].launch
         self.assertEqual(argv[:3], ["flatpak", "run", "org.libretro.RetroArch"])
@@ -394,6 +406,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(server.remote_url("127.0.0.1", 4450), "http://127.0.0.1:4450/remote")
         with mock.patch.object(server, "lan_ip", return_value="192.168.1.20"):
             self.assertEqual(server.remote_url("0.0.0.0", 7788), "http://192.168.1.20:7788/remote")
+
+    def test_art_serves_the_hero_and_logo_too(self):
+        q = urllib.parse.quote("steam:3900010", safe="")
+        for kind, magic in (("hero", b"\xff\xd8"), ("logo", b"\x89PNG")):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id={q}&kind={kind}", timeout=5) as r:
+                self.assertEqual(r.read(4)[:len(magic)], magic)
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=service%3Anetflix&kind=hero", timeout=5)
 
     def test_launch_records_recent(self):
         self.req("/api/launch", {"id": "steam:3900030"})

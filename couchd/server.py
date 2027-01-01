@@ -385,9 +385,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/art":
             # Only files the scanners found as cover art for a known item; never a path from the request.
             it = a.item(q.get("id", ""))
-            if not it or not it.art_path:
+            path = {"hero": it.hero_path, "logo": it.logo_path}.get(q.get("kind", ""), it.art_path) if it else ""
+            if not path:
                 return self.send_error(404)
-            return self.send_file(Path(it.art_path), "public, max-age=86400", sandbox=True)
+            return self.send_file(Path(path), "public, max-age=86400", sandbox=True)
         if p == "/api/sim" and library.DEMO and self.local:
             log_file = Path(os.environ.get("COUCH_SIM_LOG", "/nonexistent"))
             calls = log_file.read_text().splitlines()[-100:] if log_file.exists() else []
