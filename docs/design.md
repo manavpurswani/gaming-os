@@ -46,3 +46,25 @@ Four short sounds, synthesised with WebAudio when they play (no files): move (a 
 ## Screens
 
 Home, game page, library grid, Watch & listen, search, settings, profiles and kid mode, power menu, launch, idle, and the empty, loading and error states. The phone remote is a controller app: real gamepad layout, haptics through the Vibration API where the phone has it, a full-screen touchpad, and the keyboard.
+
+## Phone remote
+
+The phone is a controller, so it should feel like one:
+
+- **Remote:** a click wheel with OK in the middle, round Back, Home and Play/pause buttons, and a volume rocker.
+- **Gamepad:** the offset layout that most PC controllers use.
+  - Held upright: the shoulder buttons at the top, then the left stick beside the face buttons, then the d-pad beside the right stick.
+  - Turned sideways: each half goes under its own thumb.
+  - Each stick sits in a well, and its cap springs back to centre when you let go.
+- **Presses:**
+  - Every press squashes to 92% and lights up from inside.
+  - Where the browser supports the Vibration API, it buzzes for 8 to 16 ms. Android browsers do; iPhone Safari doesn't.
+- **Touchpad:** it sends one move per frame with pointer acceleration, and a soft light follows your finger.
+
+## Measured
+
+- At 1080p with 4x CPU throttling, in headless Chromium with a software GPU, over d-pad moves, a game page and a launch:
+  - 58.9 fps on average
+  - 16.7 ms frames at the 95th percentile
+- Tiles are memoised, so a focus move re-renders only the two tiles whose state changed, not every row.
+- Still to measure: a real GPU on a real box.
