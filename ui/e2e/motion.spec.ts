@@ -79,3 +79,13 @@ test('with reduced motion, focus and launch show their finished states straight 
   const b = await tv.locator('[data-launch-hero]').boundingBox();
   expect(b && b.width >= TV.width - 2 && b.height >= TV.height - 2).toBe(true);
 });
+
+test('on a slow box, Up right after a sideways move still goes up a row, not to the tile still lifting', async ({ browser }) => {
+  const tv = await openTv(browser);
+  const cdp = await tv.context().newCDPSession(tv);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await expect.poll(() => focusedItem(tv)).toBe('steam:3900010');
+  await press(tv, 'ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowUp');
+  await expect.poll(() => focusedItem(tv)).toBe('steam:3900090');
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+});

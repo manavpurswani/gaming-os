@@ -7,6 +7,7 @@ test.afterEach(async ({ browser }) => closeAll(browser));
 
 // Serious and critical problems fail the build; the rest are listed in the test output.
 async function scan(page: Page, name: string) {
+  await page.waitForTimeout(350); // let entrance fades finish: axe measures contrast through opacity
   const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   const bad = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   for (const v of res.violations) console.log(`[${name}] ${v.impact} ${v.id}: ${v.nodes.length} node(s) ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`);

@@ -99,7 +99,10 @@ export function moveFocus(dir: Dir) {
     const dx = b.left + b.width / 2 - cx;
     const dy = b.top + b.height / 2 - cy;
     const primary = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
-    if (primary <= 2) continue;
+    // A real step in that direction, not the few pixels a lifted tile rises while its spring runs
+    // (rects include transforms, and a tile next to you can still be lifted from a moment ago).
+    const across = dir === 'left' || dir === 'right' ? Math.min(r.width, b.width) : Math.min(r.height, b.height);
+    if (primary <= Math.max(2, across * 0.3)) continue;
     const secondary = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
     const score = primary + secondary * 2.2;
     if (score < bestScore) {
