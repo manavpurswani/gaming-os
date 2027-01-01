@@ -7,3 +7,7 @@ __pycache__/
 ui/test-results/
 ui/playwright-report/
 .art-cache/
+
+# Duplicates made by iCloud / Finder sync ("name 2.ext"), never part of the build
+couchd/web/**/* [0-9].*
+couchd/web/* [0-9].*

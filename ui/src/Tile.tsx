@@ -1,5 +1,5 @@
 import { animate, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion';
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useT } from './i18n';
 import { lastMove } from './nav';
 
@@ -79,7 +79,7 @@ const LEAN = { stiffness: 260, damping: 20, mass: 0.6 };
  * once. With a mouse it tilts under the pointer. Springs retarget on every move, so holding the d-pad
  * never queues anything. Reduced motion: it only grows and shows its edge.
  */
-export function Tile({ item, shape = 'capsule', onOpen, fav, share }: { item: Item; shape?: Shape; onOpen: (i: Item) => void; fav?: boolean; share?: boolean }) {
+function TileView({ item, shape = 'capsule', onOpen, fav, share }: { item: Item; shape?: Shape; onOpen: (i: Item) => void; fav?: boolean; share?: boolean }) {
   const t = useT();
   const reduce = useReducedMotion();
   const [broken, setBroken] = useState(false);
@@ -213,3 +213,6 @@ export function Tile({ item, shape = 'capsule', onOpen, fav, share }: { item: It
     </motion.button>
   );
 }
+
+/** Memoised: moving focus re-renders only the two tiles whose focus or launch state changed. */
+export const Tile = memo(TileView);

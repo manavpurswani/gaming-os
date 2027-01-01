@@ -222,6 +222,9 @@ export function TV() {
     return () => document.removeEventListener('focusin', onFocus);
   }, []);
   const focused = useMemo(() => items.find((i) => i.id === focusedId) ?? null, [items, focusedId]);
+  // Tiles get one stable open handler, so a focus move re-renders only the tiles whose focus changed.
+  const openRef = useRef<(i: Item) => void>(() => {});
+  const openTile = useCallback((i: Item) => openRef.current(i), []);
 
   const open = async (i: Item) => {
     try {
@@ -379,6 +382,7 @@ export function TV() {
   const noGames = lib && !games.length;
 
   const heroView = view === 'home' || view === 'games' || view === 'watch';
+  openRef.current = open;
   const share = launching ? launching.id : focusedId;
   const countLabel = (n: number) => t(n === 1 ? 'gameCount' : 'gamesCount', { n });
 
@@ -437,12 +441,12 @@ export function TV() {
           )}
           {lib && view === 'home' && (
             <>
-              <Row id="continue" title={t('rowContinue')} items={recent.slice(0, 8)} onOpen={open} shape="wide" favs={favs} share={share} />
-              <Row id="favourites" title={t('rowFavourites')} items={favorites} onOpen={open} favs={favs} share={share} />
-              {noGames ? null : <Row id="games" title={t('rowGames')} items={games} onOpen={open} favs={favs} share={share} count={countLabel(games.length)} />}
-              <Row id="watch" title={t('rowWatch')} items={watch} onOpen={open} favs={favs} shape="card" share={share} />
-              <Row id="music" title={t('rowMusic')} items={music} onOpen={open} favs={favs} shape="card" share={share} />
-              <Row id="apps" title={t('rowApps')} items={apps} onOpen={open} favs={favs} shape="card" share={share} />
+              <Row id="continue" title={t('rowContinue')} items={recent.slice(0, 8)} onOpen={openTile} shape="wide" favs={favs} share={share} />
+              <Row id="favourites" title={t('rowFavourites')} items={favorites} onOpen={openTile} favs={favs} share={share} />
+              {noGames ? null : <Row id="games" title={t('rowGames')} items={games} onOpen={openTile} favs={favs} share={share} count={countLabel(games.length)} />}
+              <Row id="watch" title={t('rowWatch')} items={watch} onOpen={openTile} favs={favs} shape="card" share={share} />
+              <Row id="music" title={t('rowMusic')} items={music} onOpen={openTile} favs={favs} shape="card" share={share} />
+              <Row id="apps" title={t('rowApps')} items={apps} onOpen={openTile} favs={favs} shape="card" share={share} />
               {!items.length && <EmptyState text={t(kid ? 'kidEmpty' : 'emptyLibrary')} />}
             </>
           )}
@@ -463,20 +467,20 @@ export function TV() {
                 ))}
               </div>
               <motion.div layout={!reduceMotion} data-row="grid" className="grid grid-cols-[repeat(auto-fill,minmax(8.6rem,1fr))] gap-x-[1.3rem] gap-y-[1.6rem] py-[1rem]">
-                {grid.map((g) => <Tile key={g.id} item={g} shape="fill" onOpen={open} fav={favs.includes(g.id)} share={share === g.id} />)}
+                {grid.map((g) => <Tile key={g.id} item={g} shape="fill" onOpen={openTile} fav={favs.includes(g.id)} share={share === g.id} />)}
               </motion.div>
               {!games.length && <EmptyState text={t(kid ? 'kidEmpty' : 'emptyLibrary')} />}
             </div>
           )}
           {lib && view === 'watch' && (
             <>
-              <Row id="watch-big" title={t('rowWatch')} items={watch} onOpen={open} shape="card" favs={favs} share={share} />
-              <Row id="music-big" title={t('rowMusic')} items={music} onOpen={open} shape="card" favs={favs} share={share} />
-              <Row id="apps-big" title={t('rowApps')} items={apps} onOpen={open} shape="card" favs={favs} share={share} />
+              <Row id="watch-big" title={t('rowWatch')} items={watch} onOpen={openTile} shape="card" favs={favs} share={share} />
+              <Row id="music-big" title={t('rowMusic')} items={music} onOpen={openTile} shape="card" favs={favs} share={share} />
+              <Row id="apps-big" title={t('rowApps')} items={apps} onOpen={openTile} shape="card" favs={favs} share={share} />
               <p className="max-w-[52rem] px-[3.6rem] text-[1.1rem] leading-snug text-muted">{t('streamingNote')}</p>
             </>
           )}
-          {view === 'search' && <Search items={items} onOpen={open} query={query} setQuery={setQuery} kid={kid} />}
+          {view === 'search' && <Search items={items} onOpen={openTile} query={query} setQuery={setQuery} kid={kid} />}
           {view === 'settings' && state && !kid && <Settings state={state} reload={load} say={say} />}
         </main>
 
