@@ -159,7 +159,20 @@ for (const g of GAMES) {
   const lp = await b.newPage({ viewport: { width: 1280, height: 720 } });
   await lp.setContent(logoHtml(g));
   await lp.evaluate(async () => { await document.fonts.ready; const el = document.getElementById('logo'); let s = parseFloat(getComputedStyle(el).fontSize); while ((el.scrollWidth > 1180 || el.offsetHeight > 700) && s > 20) { s -= 4; el.style.fontSize = s + 'px'; } });
-  const logo = await lp.locator('#logo').screenshot({ omitBackground: true });
+  const raw = await lp.locator('#logo').screenshot({ omitBackground: true });
+  // Trim to the lettering (plus a little room for its shadow), so it lines up with text beside it.
+  const logo = Buffer.from((await lp.evaluate(async (src) => {
+    const img = new Image(); img.src = src; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const m = 10; x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(c.width - 1, x1 + m); y1 = Math.min(c.height - 1, y1 + m);
+    const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+    o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  }, 'data:image/png;base64,' + raw.toString('base64'))).split(',')[1], 'base64');
   writeFileSync(join(dir, 'logo.png'), logo);
   await lp.close();
 
