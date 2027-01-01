@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
+import { forwardRef, useEffect, useState } from 'react';
 import { useT, type Key } from './i18n';
 import type { PadKind } from './nav';
 
@@ -28,7 +29,7 @@ const HINT_KEY: Record<Action, Key> = { open: 'hintOpen', back: 'hintBack', fav:
 export function Hints({ kind, actions, floating }: { kind: PadKind; actions: Action[]; floating?: boolean }) {
   const t = useT();
   return (
-    <footer className={`pointer-events-none z-10 flex h-[3.4rem] shrink-0 items-center gap-[1.6rem] border-t border-line/60 bg-ground px-[3.5rem] text-[0.95rem] text-muted ${floating ? 'fixed inset-x-0 bottom-0' : 'relative'}`}>
+    <footer className={`pointer-events-none z-10 flex h-[3.6rem] shrink-0 items-center gap-[1.8rem] bg-ground px-[3.6rem] text-[1.05rem] font-medium text-muted ${floating ? 'fixed inset-x-0 bottom-0' : 'relative'}`}>
       {actions.map((a) => (
         <span key={a} className="flex items-center gap-[0.5rem]">
           <Glyph kind={kind} action={a} />
@@ -56,3 +57,26 @@ export function Clock({ className = '' }: { className?: string }) {
   }, []);
   return <span className={`num ${className}`}>{now.toLocaleTimeString(t.lang === 'es' ? 'es' : undefined, { hour: '2-digit', minute: '2-digit' })}</span>;
 }
+
+/**
+ * A button for everything that isn't a tile: on focus it turns light (CSS, instant) and lifts on a
+ * stiff spring. Pass className for its shape; tone picks the resting colours.
+ */
+export const Btn = forwardRef<HTMLButtonElement, HTMLMotionProps<'button'> & { tone?: 'accent' | 'plain' | 'ghost' | 'none'; lift?: number }>(function Btn({ tone = 'plain', lift = 1.05, className = '', children, ...rest }, ref) {
+  const reduce = useReducedMotion();
+  const base = tone === 'accent' ? 'bg-accent text-accent-ink focus:bg-ink focus:text-ground' : tone === 'ghost' ? 'bg-transparent text-ink' : tone === 'none' ? '' : 'bg-white/10 text-ink';
+  return (
+    <motion.button
+      ref={ref}
+      type="button"
+      data-nav
+      whileFocus={reduce ? undefined : { scale: lift }}
+      whileTap={reduce ? undefined : { scale: 0.97 }}
+      transition={{ type: 'spring', stiffness: 520, damping: 34, mass: 0.7 }}
+      className={`chip focus-ring ${base} ${className}`}
+      {...rest}
+    >
+      {children}
+    </motion.button>
+  );
+});

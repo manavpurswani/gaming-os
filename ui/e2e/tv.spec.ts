@@ -14,7 +14,7 @@ test('home opens on what you played last, and the arrow keys move like a control
   await expect(tv.getByText('Played today')).toBeVisible();
   await press(tv, 'ArrowRight');
   await expect.poll(() => focusedItem(tv)).toBe('steam:3900090'); // Mossy Kingdom
-  await expect(tv.locator('p', { hasText: 'Mossy Kingdom' }).first()).toBeVisible(); // the marquee names it
+  await expect(tv.getByRole('img', { name: 'Mossy Kingdom' })).toBeVisible(); // the hero shows its logo
   // Down into Games and back up: Continue remembers the tile we left.
   await press(tv, 'ArrowDown', 'ArrowRight', 'ArrowUp');
   await expect.poll(() => focusedItem(tv)).toBe('steam:3900090');
@@ -76,10 +76,11 @@ test('favourite with F, then hide from Options and bring it back from Settings',
 
   await tv.locator('[data-row="games"] [data-item="steam:3900030"]').focus();
   await press(tv, 'o');
-  const dialog = tv.getByRole('dialog', { name: 'Options' });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Open' })).toBeFocused();
-  await press(tv, 'ArrowDown', 'ArrowDown', 'Enter'); // Hide from Couch
+  const page = tv.getByRole('dialog', { name: 'Tidebreaker' }); // the game page
+  await expect(page).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Remove from favourites' })).toBeVisible(); // it is a favourite already
+  await press(tv, 'ArrowRight', 'ArrowRight', 'Enter'); // Hide from Couch
   await expect(tv.locator('[data-item="steam:3900030"]')).toHaveCount(0);
   await expect(tv.getByText('Tidebreaker is hidden')).toBeVisible();
 

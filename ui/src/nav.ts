@@ -10,8 +10,12 @@
  * opens options, F1 or Home opens Settings, Page Up/Down switch sections.
  */
 import { useEffect, useRef } from 'react';
+import { play } from './sound';
 
-type Dir = 'up' | 'down' | 'left' | 'right';
+export type Dir = 'up' | 'down' | 'left' | 'right';
+
+/** The last focus move, so a tile can lean the way focus arrived (the focus engine in Tile.tsx). */
+export const lastMove: { dir: Dir | null; at: number } = { dir: null, at: 0 };
 export type PadKind = 'xbox' | 'playstation' | 'nintendo' | 'keyboard';
 
 function visible(el: HTMLElement) {
@@ -38,9 +42,37 @@ if (typeof document !== 'undefined') {
   });
 }
 
+let lastGlide = 0;
+/**
+ * Scrolls the focused element into place. A tile in a shelf (a horizontal row inside the
+ * main scroller) brings its whole shelf, title included, to the top of the list, so the row
+ * you are on always sits in the same spot and the row above is fully out of the way (the
+ * tvOS and PS5 home screens behave like this). Each scroller is moved on its own with
+ * scrollTo, because two smooth scrollIntoView calls at once cancel each other in Chromium.
+ */
 function glide(el: HTMLElement) {
-  const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+  // Smooth for single moves; while a direction is held the row keeps pace instead of lagging behind.
+  const now = performance.now();
+  const smooth = now - lastGlide > 160 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  lastGlide = now;
+  const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
+  const shelf = el.closest<HTMLElement>('[data-shelf]');
+  const row = shelf?.querySelector<HTMLElement>('[data-row]');
+  const main = shelf?.parentElement?.closest<HTMLElement>('.rows');
+  if (!shelf || !row || !main) {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior });
+    return;
+  }
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const pad = 3.6 * rem;
+  const r = el.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  let left = row.scrollLeft;
+  if (r.left < rr.left + pad) left += r.left - (rr.left + pad);
+  else if (r.right > rr.right - pad) left += r.right - (rr.right - pad);
+  if (Math.abs(left - row.scrollLeft) > 0.5) row.scrollTo({ left, behavior });
+  const top = main.scrollTop + shelf.getBoundingClientRect().top - main.getBoundingClientRect().top - 0.6 * rem;
+  if (Math.abs(top - main.scrollTop) > 0.5) main.scrollTo({ top, behavior });
 }
 
 export function focusEl(el: HTMLElement | null | undefined) {
@@ -75,7 +107,10 @@ export function moveFocus(dir: Dir) {
       best = el;
     }
   }
-  if (!best) return;
+  if (!best) {
+    play('edge');
+    return;
+  }
   // Moving into another row goes back to the tile you last had there.
   if (dir === 'up' || dir === 'down') {
     const row = best.closest<HTMLElement>('[data-row]')?.dataset.row;
@@ -83,6 +118,9 @@ export function moveFocus(dir: Dir) {
     const remembered = row && row !== curRow ? lastInRow.get(row) : undefined;
     if (remembered && remembered.isConnected && els.includes(remembered)) best = remembered;
   }
+  lastMove.dir = dir;
+  lastMove.at = performance.now();
+  play('move');
   focusEl(best);
 }
 
@@ -139,6 +177,7 @@ export function useNav(h: NavHandlers) {
       }
       if (e.key === 'Escape' || (e.key === 'Backspace' && !typing()) || e.key === 'BrowserBack' || e.key === 'GoBack') {
         e.preventDefault();
+        play('back');
         ref.current.back?.();
         return;
       }
@@ -198,7 +237,7 @@ export function useNav(h: NavHandlers) {
         ];
         const once: [string, boolean, () => void][] = [
           ['a', b(0), () => (document.activeElement as HTMLElement | null)?.click()],
-          ['b', b(1), () => ref.current.back?.()],
+          ['b', b(1), () => (play('back'), ref.current.back?.())],
           ['x', b(2), () => ref.current.favorite?.()],
           ['y', b(3), () => ref.current.search?.()],
           ['lb', b(4), () => ref.current.section?.(-1)],

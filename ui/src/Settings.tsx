@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Btn } from './Bits';
 import { Dialog, PinPad } from './Overlays';
 import type { State } from './App';
 import { LangContext, useT } from './i18n';
@@ -13,27 +14,27 @@ const REGIONS = ['AR', 'AU', 'BR', 'CA', 'CL', 'CO', 'DE', 'ES', 'FR', 'GB', 'IE
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-[1.4rem] bg-surface p-[1.4rem]" aria-label={title}>
-      <h2 className="mb-[0.8rem] text-[1.4rem] font-bold">{title}</h2>
+    <section className="rounded-[1.6rem] bg-white/[0.045] p-[1.6rem] ring-1 ring-white/6" aria-label={title}>
+      <h2 className="mb-[0.9rem] text-[1.55rem] font-bold tracking-[-0.01em]">{title}</h2>
       {children}
     </section>
   );
 }
 
-const btn = 'rounded-[0.8rem] bg-raised px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold disabled:opacity-40';
-const field = 'h-[2.6rem] rounded-[0.8rem] bg-raised px-[0.9rem] text-[1.05rem] outline-none';
-const chip = (on: boolean) => `rounded-full px-[0.9rem] py-[0.35rem] text-[1rem] font-semibold ${on ? 'bg-accent text-accent-ink' : 'bg-raised text-muted'}`;
+const btn = 'rounded-full bg-white/10 px-[1.2rem] py-[0.6rem] text-[1.15rem] font-semibold disabled:opacity-40';
+const field = 'focus-ring h-[2.9rem] rounded-[0.9rem] bg-white/8 px-[1rem] text-[1.15rem] outline-none';
+const chip = (on: boolean) => `rounded-full px-[1rem] py-[0.42rem] text-[1.1rem] font-semibold ${on ? 'bg-accent text-accent-ink' : 'bg-white/8 text-ink/80'}`;
 
 /** A row of choices that works with a controller: each choice is a button, the current one is filled. */
 function Choice<T extends string | number>({ label, value, options, onPick }: { label: string; value: T; options: [T, string][]; onPick: (v: T) => void }) {
   return (
     <div className="mt-[0.9rem]" role="radiogroup" aria-label={label}>
-      <p className="mb-[0.4rem] text-[1.05rem]">{label}</p>
+      <p className="mb-[0.5rem] text-[1.15rem] font-medium">{label}</p>
       <div className="flex flex-wrap gap-[0.4rem]">
         {options.map(([v, name]) => (
-          <button key={String(v)} type="button" role="radio" aria-checked={value === v} data-nav onClick={() => onPick(v)} className={chip(value === v)}>
+          <Btn tone="none" key={String(v)} type="button" role="radio" aria-checked={value === v} data-nav onClick={() => onPick(v)} className={chip(value === v)}>
             {name}
-          </button>
+          </Btn>
         ))}
       </div>
     </div>
@@ -129,7 +130,7 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
   };
 
   return (
-    <div className="grid grid-cols-2 items-start gap-[1.2rem] px-[3.5rem]">
+    <div className="grid grid-cols-2 items-start gap-[1.4rem] px-[3.6rem] pb-[2rem]">
       <Section title={t('sPhone')}>
         <div className="flex gap-[1.2rem]">
           {qr ? <img src={qr} alt="" className="h-[9rem] w-[9rem] rounded-[0.7rem]" /> : <div className="h-[9rem] w-[9rem] rounded-[0.7rem] bg-raised" />}
@@ -141,13 +142,14 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
           </div>
         </div>
         <p className={`mt-[0.8rem] text-[1rem] ${state.input ? 'text-good' : 'text-warn'}`}>{state.input ? t('inputReady') : t('inputPreview')}</p>
-        <button type="button" data-nav data-nav-default className={`${btn} mt-[0.8rem]`} onClick={() => save({ new_pin: true }, t('newPinDone'))}>{t('newPin')}</button>
+        <Btn tone="none" data-nav data-nav-default className={`${btn} mt-[0.8rem]`} onClick={() => save({ new_pin: true }, t('newPinDone'))}>{t('newPin')}</Btn>
       </Section>
 
       <Section title={t('sLook')}>
         <Choice label={t('language')} value={s.language} options={[['auto', t('langAuto')], ['en', 'English'], ['es', 'Español']]} onPick={(v) => save({ language: v })} />
         <Choice label={t('textSize')} value={s.text_size} options={[[1, t('sizeStandard')], [1.2, t('sizeLarge')], [1.4, t('sizeLargest')]]} onPick={(v) => save({ text_size: v })} />
         <Choice label={t('buttons')} value={s.button_labels} options={[['auto', t('btnAuto')], ['xbox', 'Xbox'], ['playstation', 'PlayStation'], ['nintendo', 'Nintendo'], ['keyboard', t('btnKeyboard')]]} onPick={(v) => save({ button_labels: v })} />
+        <Choice label={t('sounds')} value={s.sounds === false ? 'off' : 'on'} options={[['on', t('on')], ['off', t('off')]]} onPick={(v) => save({ sounds: v === 'on' })} />
         <Choice label={t('idle')} value={s.idle_minutes} options={[[0, t('idleOff')], [5, t('minutes', { n: 5 })], [10, t('minutes', { n: 10 })], [30, t('minutes', { n: 30 })]]} onPick={(v) => save({ idle_minutes: v })} />
       </Section>
 
@@ -155,27 +157,27 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
         <div className="flex items-center justify-between gap-[1rem]">
           <span className="text-[1.05rem]">{t('country')}</span>
           {/* Not a <select>: a controller can't work the browser's own drop-down list. */}
-          <button type="button" data-nav className={btn} onClick={() => setRegionOpen(true)}>{country(s.region)}</button>
+          <Btn tone="none" data-nav className={btn} onClick={() => setRegionOpen(true)}>{country(s.region)}</Btn>
         </div>
         {regionOpen && (
           <Dialog label={t('country')} wide>
             <h2 className="mb-[0.8rem] text-[1.5rem] font-bold">{t('country')}</h2>
             <div className="flex flex-wrap gap-[0.4rem]">
               {[...REGIONS].sort((a, b) => country(a).localeCompare(country(b), lang)).map((r) => (
-                <button key={r} type="button" role="radio" aria-checked={s.region === r} data-nav className={chip(s.region === r)} onClick={() => { setRegionOpen(false); save({ region: r }); }}>
+                <Btn tone="none" key={r} type="button" role="radio" aria-checked={s.region === r} data-nav className={chip(s.region === r)} onClick={() => { setRegionOpen(false); save({ region: r }); }}>
                   {country(r)}
-                </button>
+                </Btn>
               ))}
             </div>
-            <button type="button" data-nav className={`${btn} mt-[1rem]`} onClick={() => setRegionOpen(false)}>{t('cancel')}</button>
+            <Btn tone="none" data-nav className={`${btn} mt-[1rem]`} onClick={() => setRegionOpen(false)}>{t('cancel')}</Btn>
           </Dialog>
         )}
         <div className="mt-[1rem]">
-          <p className="text-[1.05rem]">{t('tmdbKey')} {s.tmdb_key_set && <span className="text-[0.95rem] text-good">· {t('tmdbSet')}</span>}</p>
-          <p className="text-[0.95rem] text-muted">{t('tmdbHelp')}</p>
+          <p className="text-[1.05rem]">{t('tmdbKey')} {s.tmdb_key_set && <span className="text-[1.05rem] text-good">· {t('tmdbSet')}</span>}</p>
+          <p className="text-[1.05rem] text-muted">{t('tmdbHelp')}</p>
           <div className="mt-[0.4rem] flex gap-[0.4rem]">
             <input data-nav className={`${field} min-w-0 flex-1`} value={key} onChange={(e) => setKey(e.target.value)} placeholder={s.tmdb_key_set ? t('replaceKey') : t('pasteKey')} aria-label={t('tmdbKey')} autoComplete="off" spellCheck={false} />
-            <button type="button" data-nav className={btn} disabled={!key.trim()} onClick={() => save({ tmdb_key: key.trim() }).then(() => setKey(''))}>{t('save')}</button>
+            <Btn tone="none" data-nav className={btn} disabled={!key.trim()} onClick={() => save({ tmdb_key: key.trim() }).then(() => setKey(''))}>{t('save')}</Btn>
           </div>
         </div>
         <p className="mt-[1rem] text-[1.05rem]">{t('servicesOnHome')}</p>
@@ -183,20 +185,20 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
           {SERVICES.map(([id, name]) => {
             const on = s.services.includes(id);
             return (
-              <button key={id} type="button" data-nav aria-pressed={on} onClick={() => save({ services: on ? s.services.filter((x) => x !== id) : [...s.services, id] })} className={chip(on)}>
+              <Btn tone="none" key={id} type="button" data-nav aria-pressed={on} onClick={() => save({ services: on ? s.services.filter((x) => x !== id) : [...s.services, id] })} className={chip(on)}>
                 {name}
-              </button>
+              </Btn>
             );
           })}
         </div>
-        {s.services.includes('youtube') && !state.vacuumtube && <p className="mt-[0.8rem] max-w-[48rem] text-[0.95rem] text-muted">{t('vacuumTip')}</p>}
+        {s.services.includes('youtube') && !state.vacuumtube && <p className="mt-[0.8rem] max-w-[48rem] text-[1.05rem] text-muted">{t('vacuumTip')}</p>}
       </Section>
 
       <Section title={t('sTv')}>
         <p className="text-[1rem] text-muted">{state.cec ? t('cecOn', { backend: state.cec }) : t('cecOff')}</p>
         <div className="mt-[0.8rem] flex gap-[0.6rem]">
-          <button type="button" data-nav className={btn} disabled={!state.cec} onClick={async () => say((await api<{ ok: boolean; message?: string }>('/api/cec', { action: 'on' })).message ?? t('sent'))}>{t('tvOn')}</button>
-          <button type="button" data-nav className={btn} disabled={!state.cec} onClick={async () => say((await api<{ ok: boolean; message?: string }>('/api/cec', { action: 'standby' })).message ?? t('sent'))}>{t('tvOff')}</button>
+          <Btn tone="none" data-nav className={btn} disabled={!state.cec} onClick={async () => say((await api<{ ok: boolean; message?: string }>('/api/cec', { action: 'on' })).message ?? t('sent'))}>{t('tvOn')}</Btn>
+          <Btn tone="none" data-nav className={btn} disabled={!state.cec} onClick={async () => say((await api<{ ok: boolean; message?: string }>('/api/cec', { action: 'standby' })).message ?? t('sent'))}>{t('tvOff')}</Btn>
         </div>
       </Section>
 
@@ -207,35 +209,35 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
               <div className="flex items-center gap-[0.7rem]">
                 <span className="h-[1.6rem] w-[1.6rem] shrink-0 rounded-full" style={{ background: p.color }} aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate text-[1.1rem]">{p.name}</span>
-                <button type="button" role="switch" aria-checked={!!p.kid} data-nav className={`${chip(!!p.kid)} shrink-0`} aria-label={`${t('kidProfile')}: ${p.name}`} onClick={() => withParent(() => kidOp({ action: 'kid', id: p.id, on: !p.kid }))}>
+                <Btn tone="none" role="switch" aria-checked={!!p.kid} data-nav className={`${chip(!!p.kid)} shrink-0`} aria-label={`${t('kidProfile')}: ${p.name}`} onClick={() => withParent(() => kidOp({ action: 'kid', id: p.id, on: !p.kid }))}>
                   {t('kidProfile')}
-                </button>
+                </Btn>
                 {s.profiles.length > 1 && (
-                  <button type="button" data-nav className="shrink-0 rounded-[0.6rem] px-[0.7rem] py-[0.2rem] text-[1rem] text-muted" aria-label={`${t('remove')} ${p.name}`} onClick={() => (p.kid ? withParent(() => kidOp({ action: 'delete', id: p.id })) : api('/api/profiles', { action: 'delete', id: p.id }).then(reload))}>
+                  <Btn tone="none" data-nav className="shrink-0 rounded-[0.6rem] px-[0.7rem] py-[0.2rem] text-[1rem] text-muted" aria-label={`${t('remove')} ${p.name}`} onClick={() => (p.kid ? withParent(() => kidOp({ action: 'delete', id: p.id })) : api('/api/profiles', { action: 'delete', id: p.id }).then(reload))}>
                     {t('remove')}
-                  </button>
+                  </Btn>
                 )}
               </div>
               {p.kid && (
-                <button type="button" data-nav className="mb-[0.2rem] ml-[2.3rem] mt-[0.3rem] rounded-[0.6rem] bg-surface px-[0.8rem] py-[0.3rem] text-[1rem]" onClick={() => openChooser(p)}>
+                <Btn tone="none" data-nav className="mb-[0.2rem] ml-[2.3rem] mt-[0.3rem] rounded-[0.6rem] bg-surface px-[0.8rem] py-[0.3rem] text-[1rem]" onClick={() => openChooser(p)}>
                   {t('kidChoose', { name: p.name })} <span className="text-muted">({t('kidChosen', { n: (p.allowed ?? []).length })})</span>
-                </button>
+                </Btn>
               )}
             </div>
           ))}
         </div>
         <div className="mt-[0.6rem] flex gap-[0.4rem]">
           <input data-nav className={`${field} min-w-0 flex-1`} value={newName} maxLength={24} onChange={(e) => setNewName(e.target.value)} placeholder={t('name')} aria-label={t('name')} />
-          <button type="button" data-nav className={btn} disabled={!newName.trim()} onClick={async () => { await api('/api/profiles', { action: 'add', name: newName.trim() }); setNewName(''); await reload(); say(t('profileAdded')); }}>
+          <Btn tone="none" data-nav className={btn} disabled={!newName.trim()} onClick={async () => { await api('/api/profiles', { action: 'add', name: newName.trim() }); setNewName(''); await reload(); say(t('profileAdded')); }}>
             {t('addProfile')}
-          </button>
+          </Btn>
         </div>
-        <p className="mt-[0.6rem] text-[0.95rem] text-muted">{t('profilesHelp')}</p>
-        <p className="mt-[0.4rem] max-w-[48rem] text-[0.95rem] text-muted">{t('kidHelp')}</p>
+        <p className="mt-[0.6rem] text-[1.05rem] text-muted">{t('profilesHelp')}</p>
+        <p className="mt-[0.4rem] max-w-[48rem] text-[1.05rem] text-muted">{t('kidHelp')}</p>
         {s.parent_pin_set && (
-          <button type="button" data-nav className={`${btn} mt-[0.6rem]`} onClick={() => withParent(() => setPinStep({ kind: 'new', then: () => {} }))}>
+          <Btn tone="none" data-nav className={`${btn} mt-[0.6rem]`} onClick={() => withParent(() => setPinStep({ kind: 'new', then: () => {} }))}>
             {t('parentPinChange')}
-          </button>
+          </Btn>
         )}
         {pinStep && (
           <PinPad
@@ -252,17 +254,17 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
               {all.map((it) => {
                 const on = choosing.picked.includes(it.id);
                 return (
-                  <button key={it.id} type="button" data-nav aria-pressed={on} className={chip(on)} onClick={() => setChoosing({ ...choosing, picked: on ? choosing.picked.filter((x) => x !== it.id) : [...choosing.picked, it.id] })}>
+                  <Btn tone="none" key={it.id} type="button" data-nav aria-pressed={on} className={chip(on)} onClick={() => setChoosing({ ...choosing, picked: on ? choosing.picked.filter((x) => x !== it.id) : [...choosing.picked, it.id] })}>
                     {it.title}
-                  </button>
+                  </Btn>
                 );
               })}
             </div>
             <div className="mt-[1rem] flex gap-[0.5rem]">
-              <button type="button" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const c = choosing; setChoosing(null); await kidOp({ action: 'allow', id: c.id, items: c.picked }); say(t('saved')); }}>
+              <Btn tone="none" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const c = choosing; setChoosing(null); await kidOp({ action: 'allow', id: c.id, items: c.picked }); say(t('saved')); }}>
                 {t('save')}
-              </button>
-              <button type="button" data-nav className={btn} onClick={() => setChoosing(null)}>{t('cancel')}</button>
+              </Btn>
+              <Btn tone="none" data-nav className={btn} onClick={() => setChoosing(null)}>{t('cancel')}</Btn>
             </div>
           </Dialog>
         )}
@@ -272,9 +274,9 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
         {s.hidden.length ? (
           <div className="flex flex-wrap gap-[0.4rem]">
             {s.hidden.map((id) => (
-              <button key={id} type="button" data-nav className={btn} onClick={() => save({ hidden: s.hidden.filter((x) => x !== id) })}>
+              <Btn tone="none" key={id} type="button" data-nav className={btn} onClick={() => save({ hidden: s.hidden.filter((x) => x !== id) })}>
                 {t('show')}: {items.find((i) => i.id === id)?.title ?? id}
-              </button>
+              </Btn>
             ))}
           </div>
         ) : (
@@ -289,7 +291,7 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
             {update.available ? (
               <>
                 <p className="text-good">{t('updateReady', { v: update.latest ?? '' })}</p>
-                <ul className="mt-[0.2rem] list-disc pl-[1.2rem] text-[0.95rem] text-muted">{update.changes?.slice(0, 5).map((c) => <li key={c}>{c.replace(/^\w+ /, '')}</li>)}</ul>
+                <ul className="mt-[0.2rem] list-disc pl-[1.2rem] text-[1.05rem] text-muted">{update.changes?.slice(0, 5).map((c) => <li key={c}>{c.replace(/^\w+ /, '')}</li>)}</ul>
               </>
             ) : (
               <p>{update.reason ?? t('upToDate', { v: update.current ?? '' })}</p>
@@ -297,20 +299,20 @@ export function Settings({ state, reload, say }: { state: State; reload: () => P
           </div>
         )}
         <div className="mt-[0.8rem] flex gap-[0.6rem]">
-          <button type="button" data-nav className={btn} onClick={async () => setUpdate(await api('/api/update'))}>{t('checkUpdates')}</button>
+          <Btn tone="none" data-nav className={btn} onClick={async () => setUpdate(await api('/api/update'))}>{t('checkUpdates')}</Btn>
           {update?.available && (
-            <button type="button" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const r = await api<{ ok: boolean; message: string }>('/api/update', {}); say(r.ok ? t('updating') : r.message); }}>
+            <Btn tone="none" data-nav className="rounded-[0.8rem] bg-accent px-[1rem] py-[0.55rem] text-[1.05rem] font-semibold text-accent-ink" onClick={async () => { const r = await api<{ ok: boolean; message: string }>('/api/update', {}); say(r.ok ? t('updating') : r.message); }}>
               {t('updateNow')}
-            </button>
+            </Btn>
           )}
         </div>
       </Section>
 
       <Section title={t('sSystem')}>
-        <button type="button" data-nav className={btn} onClick={async () => { const r = await api<{ count: number }>('/api/rescan', {}); await reload(); say(t('found', { n: r.count })); }}>
+        <Btn tone="none" data-nav className={btn} onClick={async () => { const r = await api<{ count: number }>('/api/rescan', {}); await reload(); say(t('found', { n: r.count })); }}>
           {t('rescan')}
-        </button>
-        <p className="mt-[0.8rem] text-[0.95rem] text-muted">
+        </Btn>
+        <p className="mt-[0.8rem] text-[1.05rem] text-muted">
           {t('aboutLayer')} {state.demo && t('aboutSim')}
         </p>
       </Section>
