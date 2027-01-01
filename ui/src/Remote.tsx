@@ -568,12 +568,13 @@ function RemoteApp() {
   return (
     <div className="flex h-full flex-col" style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
       <header className="flex h-12 shrink-0 landscape:h-10 items-center gap-2.5 px-4" aria-live="polite">
-        <span className="text-[1.15rem] font-extrabold tracking-[-0.02em]">Couch</span>
-        {player && <span className="num rounded-full bg-accent px-2.5 py-0.5 text-[0.78rem] font-bold text-accent-ink">{t('rPlayer', { n: player })}</span>}
+        {/* With a player badge there's no room for the wordmark on a small phone; the badge matters more. */}
+        <span className={player ? 'sr-only' : 'text-[1.15rem] font-extrabold tracking-[-0.02em]'}>Couch</span>
+        {player && <span className="num shrink-0 whitespace-nowrap rounded-full bg-accent px-2.5 py-0.5 text-[0.78rem] font-bold text-accent-ink">{t('rPlayer', { n: player })}</span>}
         <span className="flex-1" />
-        <span className={`flex items-center gap-2 rounded-full bg-surface px-3 py-1 text-[0.82rem] font-semibold ${ok ? 'text-good' : 'text-warn'}`}>
-          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${ok ? 'bg-good' : 'bg-warn'}`} />
-          {ok ? (inputReady ? t('rConnected') : t('rPreview')) : status === 'connecting' ? `${t('rConnecting')}…` : `${t('rReconnecting')}…`}
+        <span className={`flex min-w-0 items-center gap-2 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-[0.82rem] font-semibold ${ok ? 'text-good' : 'text-warn'}`}>
+          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${ok ? 'bg-good' : 'bg-warn'}`} />
+          <span className="truncate">{ok ? (inputReady ? t('rConnected') : t('rPreview')) : status === 'connecting' ? `${t('rConnecting')}…` : `${t('rReconnecting')}…`}</span>
         </span>
       </header>
       <main className="relative min-h-0 flex-1">
