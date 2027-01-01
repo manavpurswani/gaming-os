@@ -476,6 +476,14 @@ class ServerTests(unittest.TestCase):
         self.req("/api/settings", {"region": "US"})
         self.assertEqual(server.config.path().stat().st_mode & 0o777, 0o600)
 
+    def test_ui_sounds_are_on_by_default_and_can_be_turned_off(self):
+        self.assertIs(self.req("/api/state")["settings"]["sounds"], True)
+        self.req("/api/settings", {"sounds": False})
+        self.assertIs(self.req("/api/state")["settings"]["sounds"], False)
+        self.req("/api/settings", {"sounds": "loud"})  # not a yes or no: ignored
+        self.assertIs(self.req("/api/state")["settings"]["sounds"], False)
+        self.req("/api/settings", {"sounds": True})
+
     def test_art_is_served_only_for_known_items(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/art?id=steam%3A3900010", timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/jpeg")

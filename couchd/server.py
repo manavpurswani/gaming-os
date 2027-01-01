@@ -219,6 +219,7 @@ SETTINGS = {
     "button_labels": lambda v: v in ("auto", "xbox", "playstation", "nintendo", "keyboard"),
     "idle_minutes": lambda v: v in (0, 5, 10, 30),
     "hidden": _ids,
+    "sounds": lambda v: isinstance(v, bool),
 }
 
 

@@ -29,6 +29,7 @@ DEFAULTS = {
     "button_labels": "auto",  # auto | xbox | playstation | nintendo | keyboard
     "idle_minutes": 10,  # dim the TV after this long without input; 0 = never
     "hidden": [],  # item ids hidden from every row
+    "sounds": True,  # short navigation sounds on the TV, quiet by default
     "parent_pin": "",  # 4 digits; needed to leave a kid profile or change what it shows
     "profiles": [{"id": "p1", "name": "Player 1", "color": PROFILE_COLORS[0], "favorites": []}],
 }
