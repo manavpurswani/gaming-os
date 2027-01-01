@@ -77,3 +77,29 @@ test('without the PIN a phone can’t call the API or send input', async ({ brow
   expect(st.status()).toBe(401);
   expect(request).toBeTruthy();
 });
+
+test('presses buzz the phone, and a stick springs back to centre when let go', async ({ browser, request }) => {
+  const phone = await openPhone(browser);
+  await phone.addInitScript(() => {
+    (window as unknown as { buzzes: unknown[] }).buzzes = [];
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: (p: unknown) => ((window as unknown as { buzzes: unknown[] }).buzzes.push(p), true) });
+  });
+  await phone.reload();
+  await pair(phone, await pinOf(request));
+  await expect(phone.getByText('Connected')).toBeVisible();
+  await phone.getByRole('button', { name: 'OK' }).dispatchEvent('pointerdown');
+  expect((await phone.evaluate(() => (window as unknown as { buzzes: unknown[] }).buzzes)).length).toBeGreaterThan(0);
+
+  await phone.getByRole('button', { name: 'Gamepad' }).click();
+  const stick = phone.getByRole('application', { name: 'Left stick' });
+  const b = (await stick.boundingBox())!;
+  const cap = stick.locator('span').first();
+  const offset = () => cap.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform === 'none' ? '' : getComputedStyle(el).transform).m41);
+  await phone.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await phone.mouse.down();
+  await phone.mouse.move(b.x + b.width, b.y + b.height / 2, { steps: 4 });
+  await expect.poll(offset).toBeGreaterThan(20);
+  await expect.poll(async () => (await simInput(request)).pad1?.some(([type, code, v]) => type === 3 && code === 0 && v > 20000)).toBe(true);
+  await phone.mouse.up();
+  await expect.poll(async () => Math.abs(await offset())).toBeLessThan(1);
+});
